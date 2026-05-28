@@ -1,8 +1,10 @@
-import React, { useState, useCallback } from 'react'
+import React, { useState, useCallback, useEffect } from 'react'
 import { AppContext, UI_STATE, MONITOR_MODE } from './AppContext'
 import IdleScreen from './components/IdleScreen'
 import DriveMode from './components/DriveMode'
 import useVoiceCommands from './hooks/useVoiceCommands.jsx'
+import useGPS from './hooks/useGPS.js'
+import SmokeTestPanel from './components/SmokeTestPanel.jsx'
 
 // ─── App Root ─────────────────────────────────────────────────────────────────
 export default function App() {
@@ -10,6 +12,8 @@ export default function App() {
   const [monitorMode, setMonitorMode] = useState(MONITOR_MODE.MONITORING)
   const [isMuted,     setIsMuted]     = useState(false)
   const [mapQuery,    setMapQuery]    = useState('')   // ← Alita's last "find" query
+  const [smokeTestOpen, setSmokeTestOpen] = useState(false)
+  const gps = useGPS()
 
   /** Called by voice module or any child to enter drive mode */
   const activateDriveMode = useCallback(() => {
@@ -41,27 +45,46 @@ export default function App() {
     onActivate:   activateDriveMode,
     onDeactivate: deactivate,
     onMapSearch:  (query) => {
-      // Auto-activate drive mode (if not already) and switch to map
       setMapQuery(query)
       setUiState(UI_STATE.DRIVE_MODE)
       setMonitorMode(MONITOR_MODE.MAP)
       console.info('[Alita] Map search:', query)
     },
-    onEmergency:      () => {
+    onShowLocation: () => {
+      setMapQuery({ type: 'show_location' })
+      setUiState(UI_STATE.DRIVE_MODE)
+      setMonitorMode(MONITOR_MODE.MAP)
+      console.info('[Alita] Show location')
+    },
+    onNavigateTo: (query) => {
+      setMapQuery(query)
+      setUiState(UI_STATE.DRIVE_MODE)
+      setMonitorMode(MONITOR_MODE.MAP)
+      console.info('[Alita] Navigate to:', query)
+    },
+    onEmergency: () => {
       console.warn('[Alita] EMERGENCY triggered via voice')
-      // TODO: integrate with emergency module
     },
     onGenericCommand: (phrase) => {
       console.info('[Alita] Generic command:', phrase)
-      // TODO: forward to NLU / assistant module
     },
   })
+
+  // ── Shift+T smoke test toggle ──────────────────────────────────────────────
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.shiftKey && e.key === 'T') setSmokeTestOpen(prev => !prev)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   const contextValue = {
     uiState,
     monitorMode,
     isMuted,
     mapQuery,
+    gps,
     activateDriveMode,
     deactivate,
     setUIMode,
@@ -76,6 +99,11 @@ export default function App() {
 
         {/* Floating voice status widget — always on top of all screens */}
         {VoiceWidget}
+
+        {/* Smoke test panel — toggle with Shift+T */}
+        {smokeTestOpen && (
+          <SmokeTestPanel onClose={() => setSmokeTestOpen(false)} />
+        )}
       </div>
     </AppContext.Provider>
   )

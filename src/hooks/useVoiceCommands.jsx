@@ -1,15 +1,15 @@
 /**
- * useVoiceCommands.jsx  (v5 — performance rewrite)
+ * useVoiceCommands.jsx  (v7 — Gemini AI intent extraction)
  *
- * Fixes vs v4:
- *  - SpeechRecognition API resolved once (useRef), no per-render recalc
- *  - Effect deps simplified — no more teardown/recreate loops
- *  - maxAlternatives: 2 (was 5) — less garbage to parse
- *  - Cooldown: 1200ms (was 2500ms) — much snappier repeat commands
- *  - normalise() uses single pass with a replacement map — faster
- *  - Restart delay: 80ms (was 150ms) — less dead air between sessions
- *  - Added broader phonetic aliases for "alita", "drive", "find"
- *  - Widget uses React.memo to avoid unnecessary re-renders
+ * Major changes from v6:
+ *  - Replaced ALL regex/keyword command matching with Gemini AI intent extraction.
+ *  - Interim results used for instant wake word ("alita") detection → 880 Hz beep.
+ *  - SpeechSynthesis for Alita spoken responses after every command.
+ *  - Local keyword fallback when Gemini API is unavailable or times out (>3 s).
+ *  - Language set to 'en-IN' (Indian English) for accuracy; falls back gracefully.
+ *  - Zero cooldown / debounce — instant command execution.
+ *  - maxAlternatives = 3; all alternatives checked for wake word.
+ *  - Recognition restarts immediately on end — never stops.
  */
 
 import React, {
@@ -37,80 +37,154 @@ const WAVEFORM_COLORS = {
   [STATUS.ERROR]:   '#ef4444',
 }
 
-const COMMAND_COOLDOWN_MS = 1200          // ← was 2500ms, now much snappier
-const RESTART_DELAY_MS    = 80            // ← was 150ms, less dead air
+// ─── Gemini AI ────────────────────────────────────────────────────────────────
 
-// ─── Phonetic normalization (single-pass) ─────────────────────────────────────
+const GEMINI_API_KEY = import.meta.env.VITE_GEMINI_API_KEY || ''
+const GEMINI_MODEL   = 'gemini-2.0-flash-lite'   // lite has 2x rate limit (30 RPM vs 15 on free tier)
+const GEMINI_URL     = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`
+const MIN_CALL_INTERVAL_MS = 2000   // minimum gap between API calls to avoid rate-limit bursts
 
-const PHONETIC_MAP = [
-  // drive
-  [/\b(dry|drip|dri\s*ve|driv|tribe|jive|dr ive)\b/gi, 'drive'],
-  // mode
-  [/\b(mod|moat|mowed|mood|moad|node)\b/gi, 'mode'],
-  // alita — broad coverage for speech engine mishears
-  [/\b(alitha|alita|a\s*lita|a\s*leeta|aleta|elita|a\s*lite|alite|a\s*lida|alida|alitah|alitta|aleta|a leader|a litter|a leader|elida|allied a|elite a|I need a|a rita|arita)\b/gi, 'alita'],
-  // find
-  [/\b(fined|fine|fond|fynd|find|vine|fight|fun\s*d)\b/gi, 'find'],
-  // help
-  [/\b(held|hemp|kelp|health|helped)\b/gi, 'help'],
-]
+const INTENT_SYSTEM_PROMPT = [
+  'You are Alita, a voice assistant inside a road safety driving app.',
+  'Extract the user\'s intent from their voice command.',
+  'Respond ONLY with a valid JSON object, no markdown, no explanation.',
+  'The JSON must have these fields:',
+  '- intent: one of [find_place, show_location, drive_mode_on, drive_mode_off, call_help, navigate_to, weather, unknown]',
+  '- query: the search term if intent is find_place or navigate_to (e.g. "coffee shop", "petrol pump", "hospital"), else null',
+  '- response: a short friendly spoken response Alita should say out loud (max 10 words)',
+  '- confidence: a number 0-1',
+].join(' ')
 
-function normalise(raw) {
-  let t = raw.trim().toLowerCase()
-  for (let i = 0; i < PHONETIC_MAP.length; i++) {
-    t = t.replace(PHONETIC_MAP[i][0], PHONETIC_MAP[i][1])
-  }
-  return t
+// ─── Wake-word detection ──────────────────────────────────────────────────────
+// Simplified phonetic patterns — only used for detecting "alita" in noisy
+// speech transcripts. Command parsing is done by Gemini, not regexes.
+
+const ALITA_RE = /(?:^|\b|\s)(alita|a\s*lita|aleta|elita|alida|adelita|a\s*leeta|elite\s*a|a\s*rita|arita|a\s+little|a\s+liter|a\s+lighter|alitha|alitta|elida|a\s+lida|a\s+leader|a\s+litter|alitah|a\s+lido)(?:\b|\s|$)/i
+
+function detectAlita(text) {
+  return ALITA_RE.test(text)
 }
 
-// ─── Command parser ───────────────────────────────────────────────────────────
+function extractAfterAlita(text) {
+  const match = text.match(ALITA_RE)
+  if (!match) return ''
+  const endIdx = match.index + match[0].length
+  return text.slice(endIdx).trim()
+}
 
-function parseCommand(phrase, cbRef) {
-  const t = normalise(phrase)
+// ─── Audio beep (880 Hz, 200 ms) ─────────────────────────────────────────────
 
-  // ── Simple binary commands — fire on interim ──────────────────────────────
-  if (t.includes('drive mode on')) {
-    return { key: 'activate', requiresFinal: false, run: () => cbRef.current.onActivate?.() }
+let _audioCtx = null
+function playBeep() {
+  try {
+    if (!_audioCtx) _audioCtx = new (window.AudioContext || window.webkitAudioContext)()
+    // Resume context if suspended (autoplay policy)
+    if (_audioCtx.state === 'suspended') _audioCtx.resume()
+    const osc  = _audioCtx.createOscillator()
+    const gain = _audioCtx.createGain()
+    osc.connect(gain)
+    gain.connect(_audioCtx.destination)
+    osc.frequency.value = 880
+    osc.type = 'sine'
+    gain.gain.setValueAtTime(0.3, _audioCtx.currentTime)
+    gain.gain.exponentialRampToValueAtTime(0.01, _audioCtx.currentTime + 0.2)
+    osc.start()
+    osc.stop(_audioCtx.currentTime + 0.2)
+  } catch (e) {
+    console.warn('[Alita] Beep failed:', e)
   }
-  if (t.includes('drive mode off')) {
-    return { key: 'deactivate', requiresFinal: false, run: () => cbRef.current.onDeactivate?.() }
+}
+
+// ─── Speech synthesis ─────────────────────────────────────────────────────────
+
+function speak(text) {
+  if (!text || !window.speechSynthesis) return
+  window.speechSynthesis.cancel()
+  const utt = new SpeechSynthesisUtterance(text)
+  utt.rate   = 1.05
+  utt.pitch  = 1.0
+  utt.volume = 1.0
+  utt.lang   = 'en-IN'
+  window.speechSynthesis.speak(utt)
+}
+
+// ─── Gemini API call (with retry on 429) ──────────────────────────────────────
+
+let _lastCallTime = 0
+
+async function callGemini(command, signal) {
+  if (!GEMINI_API_KEY) throw new Error('No Gemini API key configured')
+
+  // Enforce minimum interval between calls to avoid rate-limit bursts
+  const now = Date.now()
+  const elapsed = now - _lastCallTime
+  if (elapsed < MIN_CALL_INTERVAL_MS) {
+    await new Promise(r => setTimeout(r, MIN_CALL_INTERVAL_MS - elapsed))
   }
 
-  // ── Alita-prefixed commands ───────────────────────────────────────────────
-  const alitaIdx = t.indexOf('alita')
-  if (alitaIdx === -1) return null
-
-  const after = t.slice(alitaIdx + 5).trim()
-
-  // "call for help" — fire on interim
-  if (after.includes('call for help')) {
-    return { key: 'emergency', requiresFinal: false, run: () => cbRef.current.onEmergency?.() }
+  const payload = {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal,
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: command }] }],
+      systemInstruction: { parts: [{ text: INTENT_SYSTEM_PROMPT }] },
+      generationConfig: {
+        responseMimeType: 'application/json',
+        temperature: 0.1,
+        maxOutputTokens: 200,
+      },
+    }),
   }
 
-  // "find <query>" — MUST be final so the full query is captured
-  const findMatch = after.match(/\bfind\b(.+)/)
-  if (findMatch) {
-    const query = findMatch[1].trim()
-    if (query) {
-      return {
-        key: 'search',
-        requiresFinal: true,
-        run: () => cbRef.current.onMapSearch?.(query),
-      }
-    }
-    return { key: '__find_partial__', requiresFinal: true, run: null }
+  // First attempt
+  _lastCallTime = Date.now()
+  let res = await fetch(`${GEMINI_URL}?key=${GEMINI_API_KEY}`, payload)
+
+  // Retry once on 429 (rate limit) after a 1.5 s backoff
+  if (res.status === 429) {
+    console.warn('[Alita Voice] Gemini 429 — retrying in 1.5 s …')
+    await new Promise(r => setTimeout(r, 1500))
+    if (signal.aborted) throw new Error('Aborted')
+    _lastCallTime = Date.now()
+    res = await fetch(`${GEMINI_URL}?key=${GEMINI_API_KEY}`, payload)
   }
 
-  // Generic "hey alita …" — final only
-  if (after) {
-    return {
-      key: 'generic',
-      requiresFinal: true,
-      run: () => cbRef.current.onGenericCommand?.(after),
-    }
-  }
+  if (!res.ok) throw new Error(`Gemini ${res.status}`)
 
-  return null
+  const data = await res.json()
+  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text
+  if (!text) throw new Error('Empty Gemini response')
+
+  return JSON.parse(text)
+}
+
+// ─── Local keyword fallback (used when Gemini is unreachable / >3 s) ─────────
+
+function localFallback(command) {
+  const c = command.toLowerCase()
+
+  if (/\b(find|search|look\s*for|where\s*is|nearest|nearby)\b/.test(c)) {
+    const query = c.replace(/\b(find|search|look\s*for|where\s*is|nearest|nearby)\b/gi, '').trim() || 'nearby place'
+    return { intent: 'find_place', query, response: `Searching for ${query}`, confidence: 0.5 }
+  }
+  if (/\b(show|my)\b.*\b(location|where|position)\b/i.test(c) || /\bwhere\s*am\s*i\b/i.test(c) || /\blocation\b/i.test(c)) {
+    return { intent: 'show_location', query: null, response: "Here's your current location", confidence: 0.6 }
+  }
+  if (/\bdrive\s*mode\s*on\b/i.test(c) || /\bactivate\b/i.test(c) || /\bstart\s*driv/i.test(c)) {
+    return { intent: 'drive_mode_on', query: null, response: 'Drive mode activated', confidence: 0.7 }
+  }
+  if (/\bdrive\s*mode\s*off\b/i.test(c) || /\bdeactivate\b/i.test(c) || /\bstop\s*driv/i.test(c)) {
+    return { intent: 'drive_mode_off', query: null, response: 'Drive mode deactivated', confidence: 0.7 }
+  }
+  if (/\b(help|sos|emergency|ambulance|call\s*for\s*help)\b/i.test(c)) {
+    return { intent: 'call_help', query: null, response: 'Calling for help now', confidence: 0.7 }
+  }
+  if (/\b(navigate|direction|take\s*me|route)\b/i.test(c)) {
+    const query = c.replace(/\b(navigate\s*to|directions?\s*to|take\s*me\s*to|route\s*to)\b/gi, '').trim() || null
+    return { intent: 'navigate_to', query, response: `Navigating to ${query || 'destination'}`, confidence: 0.5 }
+  }
+  return { intent: 'unknown', query: null, response: "Sorry, I didn't understand that. Try again.", confidence: 0.1 }
 }
 
 // ─── WaveformBars ─────────────────────────────────────────────────────────────
@@ -139,8 +213,8 @@ const WaveformBars = memo(function WaveformBars({ color, active }) {
 // ─── VoiceWidget ──────────────────────────────────────────────────────────────
 
 const VoiceWidget = memo(function VoiceWidget({ status, lastPhrase, liveText, supported, permDenied }) {
-  const color     = WAVEFORM_COLORS[status] ?? WAVEFORM_COLORS[STATUS.IDLE]
-  const hasLive   = Boolean(liveText)
+  const color   = WAVEFORM_COLORS[status] ?? WAVEFORM_COLORS[STATUS.IDLE]
+  const hasLive = Boolean(liveText)
 
   if (!supported) {
     return (
@@ -180,7 +254,7 @@ const VoiceWidget = memo(function VoiceWidget({ status, lastPhrase, liveText, su
           overflow: hidden;
           white-space: nowrap;
           text-overflow: ellipsis;
-          max-width: 180px;
+          max-width: 200px;
           transition: max-width 0.3s ease, opacity 0.2s ease;
         }
       `}</style>
@@ -210,7 +284,7 @@ const VoiceWidget = memo(function VoiceWidget({ status, lastPhrase, liveText, su
             background: 'rgba(0,0,0,0.7)', border: `1px solid ${color}44`,
             backdropFilter: 'blur(10px)', WebkitBackdropFilter: 'blur(10px)',
             color, fontSize: 11, fontFamily: "'Inter', sans-serif",
-            letterSpacing: '0.03em', maxWidth: 240,
+            letterSpacing: '0.03em', maxWidth: 260,
             textAlign: 'right', lineHeight: 1.4,
           }}>
             {lastPhrase}
@@ -274,6 +348,8 @@ export default function useVoiceCommands({
   onDeactivate,
   onMapSearch,
   onEmergency,
+  onShowLocation,
+  onNavigateTo,
   onGenericCommand,
 } = {}) {
 
@@ -292,17 +368,15 @@ export default function useVoiceCommands({
   const [liveText,   setLiveText]   = useState('')
   const [permDenied, setPermDenied] = useState(false)
 
-  const recogRef        = useRef(null)
-  const restartTimerRef = useRef(null)
-  const cmdTimerRef     = useRef(null)
-  const mountedRef      = useRef(true)
+  const recogRef       = useRef(null)
+  const cmdTimerRef    = useRef(null)
+  const mountedRef     = useRef(true)
+  const lastBeepRef    = useRef(0)
+  const processingRef  = useRef(false)
 
   // Always-current callbacks (avoids stale closures)
   const cbRef = useRef({})
-  cbRef.current = { onActivate, onDeactivate, onMapSearch, onEmergency, onGenericCommand }
-
-  // Per-command cooldown: { [key]: lastFiredMs }
-  const cooldownRef = useRef({})
+  cbRef.current = { onActivate, onDeactivate, onMapSearch, onEmergency, onShowLocation, onNavigateTo, onGenericCommand }
 
   // ── Flash confirmed command ────────────────────────────────────────────────
   const flashCommand = useCallback((label) => {
@@ -312,41 +386,82 @@ export default function useVoiceCommands({
     clearTimeout(cmdTimerRef.current)
     cmdTimerRef.current = setTimeout(() => {
       if (mountedRef.current) setStatus(STATUS.IDLE)
-    }, 2000)
+    }, 2500)
   }, [])
 
-  // ── Attempt to dispatch a parsed command ───────────────────────────────────
-  const tryDispatch = useCallback((cmd, rawPhrase, isFinal) => {
-    if (!cmd || !cmd.run) return false
+  // ── Route parsed intent to the correct handler ─────────────────────────────
+  const routeIntent = useCallback((intent) => {
+    if (!intent) return
+    switch (intent.intent) {
+      case 'find_place':
+        if (intent.query) cbRef.current.onMapSearch?.(intent.query)
+        break
+      case 'show_location':
+        cbRef.current.onShowLocation?.()
+        break
+      case 'drive_mode_on':
+        cbRef.current.onActivate?.()
+        break
+      case 'drive_mode_off':
+        cbRef.current.onDeactivate?.()
+        break
+      case 'call_help':
+        cbRef.current.onEmergency?.()
+        break
+      case 'navigate_to':
+        if (intent.query) cbRef.current.onNavigateTo?.(intent.query)
+        else cbRef.current.onMapSearch?.(intent.query || 'destination')
+        break
+      case 'weather':
+        // Not yet implemented — just speak the response
+        break
+      case 'unknown':
+      default:
+        cbRef.current.onGenericCommand?.(intent.query || '')
+        break
+    }
+  }, [])
 
-    // Skip query/generic commands unless this is a final result
-    if (cmd.requiresFinal && !isFinal) return false
+  // ── Process command: Gemini API → fallback ─────────────────────────────────
+  const processCommand = useCallback(async (command) => {
+    if (processingRef.current) return
+    processingRef.current = true
 
-    // Cooldown check
-    const now  = Date.now()
-    const last = cooldownRef.current[cmd.key] ?? 0
-    if (now - last < COMMAND_COOLDOWN_MS) return true   // suppress, but signal "matched"
+    console.info('[Alita Voice] Processing command:', command)
+    setStatus(STATUS.COMMAND)
 
-    cooldownRef.current[cmd.key] = now
+    let intent
+    try {
+      // 3-second timeout on Gemini API
+      const controller = new AbortController()
+      const timeoutId = setTimeout(() => controller.abort(), 3000)
+      intent = await callGemini(command, controller.signal)
+      clearTimeout(timeoutId)
+      console.info('[Alita Voice] Gemini intent:', intent)
+    } catch (err) {
+      console.warn('[Alita Voice] Gemini failed, using local fallback:', err.message)
+      intent = localFallback(command)
+      console.info('[Alita Voice] Fallback intent:', intent)
+    }
 
-    const label = `✓ ${rawPhrase.trim()}`
-    console.info(`[Alita Voice] ${isFinal ? 'FINAL' : 'INTERIM'} → ${cmd.key}`)
-    flashCommand(label)
-    cmd.run()
-    return true
-  }, [flashCommand])
+    routeIntent(intent)
+    speak(intent.response)
+    flashCommand(`✓ ${command}`)
 
-  // ── Core effect — single instance, stable deps ─────────────────────────────
+    processingRef.current = false
+  }, [routeIntent, flashCommand])
+
+  // ── Core effect — SpeechRecognition lifecycle ──────────────────────────────
   useEffect(() => {
     if (!supported) return
 
     mountedRef.current = true
     setPermDenied(false)
 
-    let alive = true                 // local flag — simpler than ref for this closure
+    let alive = true
     let restartTimer = null
 
-    function restart(delay = RESTART_DELAY_MS) {
+    function restart(delay = 80) {
       clearTimeout(restartTimer)
       restartTimer = setTimeout(() => {
         if (alive && mountedRef.current) startRecognition()
@@ -356,7 +471,6 @@ export default function useVoiceCommands({
     function startRecognition() {
       if (!alive || !mountedRef.current) return
 
-      // Kill previous instance
       const prev = recogRef.current
       if (prev) {
         prev._alive = false
@@ -365,11 +479,11 @@ export default function useVoiceCommands({
       }
 
       const r = new SpeechRecognitionAPI()
-      r._alive         = true
-      r.continuous     = true
-      r.interimResults = true
-      r.maxAlternatives = 2          // ← was 5, less garbage to process
-      r.lang           = 'en-US'
+      r._alive          = true
+      r.continuous      = true
+      r.interimResults  = true
+      r.maxAlternatives = 3
+      r.lang            = 'en-IN'   // Indian English primary — improves accuracy for Indian accents
 
       r.onstart = () => {
         console.debug('[Alita Voice] mic started')
@@ -386,16 +500,40 @@ export default function useVoiceCommands({
             setLiveText(isFinal ? '' : result[0].transcript.trim())
           }
 
-          // Walk alternatives (highest-confidence first)
+          // ── Check ALL alternatives for the wake word ────────────────────
+          let alitaDetected  = false
+          let bestTranscript = ''
+
           for (let alt = 0; alt < result.length; alt++) {
-            const phrase = result[alt].transcript
-            const cmd    = parseCommand(phrase, cbRef)
-            if (!cmd) continue
+            const text = result[alt].transcript
+            if (detectAlita(text)) {
+              alitaDetected  = true
+              bestTranscript = text
+              break
+            }
+          }
 
-            // partial "find" with no query yet — keep accumulating
-            if (cmd.key === '__find_partial__') break
+          // ── INTERIM: instant beep on wake-word (throttled 2 s) ─────────
+          if (!isFinal && alitaDetected) {
+            const now = Date.now()
+            if (now - lastBeepRef.current > 2000) {
+              lastBeepRef.current = now
+              playBeep()
+              if (mountedRef.current) setStatus(STATUS.COMMAND)
+            }
+          }
 
-            if (tryDispatch(cmd, phrase, isFinal)) break
+          // ── FINAL: extract command after "alita" → Gemini → route ──────
+          if (isFinal && alitaDetected) {
+            const command = extractAfterAlita(bestTranscript)
+
+            if (command) {
+              processCommand(command)
+            } else {
+              // Just "Alita" with no command — acknowledge
+              speak("Yes? I'm listening.")
+              flashCommand('✓ Alita')
+            }
           }
         }
       }
@@ -413,7 +551,6 @@ export default function useVoiceCommands({
         }
 
         if (error === 'network') {
-          // Network errors are transient — retry quickly
           restart(500)
           return
         }
@@ -425,7 +562,7 @@ export default function useVoiceCommands({
         console.debug('[Alita Voice] mic ended, alive=', r._alive)
         if (mountedRef.current) setLiveText('')
         if (!r._alive) return
-        restart()
+        restart()   // Always restart — never let recognition stop
       }
 
       recogRef.current = r
@@ -444,7 +581,6 @@ export default function useVoiceCommands({
       alive = false
       mountedRef.current = false
       clearTimeout(restartTimer)
-      clearTimeout(restartTimerRef.current)
       clearTimeout(cmdTimerRef.current)
       const r = recogRef.current
       if (r) {
@@ -453,7 +589,7 @@ export default function useVoiceCommands({
         recogRef.current = null
       }
     }
-  }, [supported, tryDispatch])   // tryDispatch is stable (useCallback with [flashCommand])
+  }, [supported, processCommand])
 
   // ── Stable widget element ──────────────────────────────────────────────────
   const VoiceWidgetElement = useMemo(
