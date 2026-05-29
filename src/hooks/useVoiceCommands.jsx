@@ -1,11 +1,12 @@
 /**
- * useVoiceCommands.jsx  (v7 — Gemini AI intent extraction)
+ * useVoiceCommands.jsx  (v8 — Groq AI intent extraction)
  *
- * Major changes from v6:
- *  - Replaced ALL regex/keyword command matching with Gemini AI intent extraction.
+ * Major changes from v7:
+ *  - Switched from Gemini API to Groq API (using gsk_ key via VITE_GEMINI_API_KEY env var).
+ *  - Alita now speaks with a female voice (auto-selects from available TTS voices).
  *  - Interim results used for instant wake word ("alita") detection → 880 Hz beep.
  *  - SpeechSynthesis for Alita spoken responses after every command.
- *  - Local keyword fallback when Gemini API is unavailable or times out (>3 s).
+ *  - Local keyword fallback when Groq API is unavailable or times out (>3 s).
  *  - Language set to 'en-IN' (Indian English) for accuracy; falls back gracefully.
  *  - Zero cooldown / debounce — instant command execution.
  *  - maxAlternatives = 3; all alternatives checked for wake word.
@@ -37,11 +38,11 @@ const WAVEFORM_COLORS = {
   [STATUS.ERROR]:   '#ef4444',
 }
 
-// ─── Gemini AI ────────────────────────────────────────────────────────────────
+// ─── Groq AI (uses Groq API with user's gsk_ key) ────────────────────────────
 
-const GEMINI_API_KEY = import.meta.env.VITE_GEMINI_API_KEY || ''
-const GEMINI_MODEL   = 'gemini-2.0-flash-lite'   // lite has 2x rate limit (30 RPM vs 15 on free tier)
-const GEMINI_URL     = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`
+const GROQ_API_KEY = import.meta.env.VITE_GROQ_API_KEY || import.meta.env.VITE_GEMINI_API_KEY || ''
+const GROQ_MODEL   = 'llama-3.1-8b-instant'   // fast, free-tier model on Groq
+const GROQ_URL     = 'https://api.groq.com/openai/v1/chat/completions'
 const MIN_CALL_INTERVAL_MS = 2000   // minimum gap between API calls to avoid rate-limit bursts
 
 const INTENT_SYSTEM_PROMPT = [
@@ -95,25 +96,61 @@ function playBeep() {
   }
 }
 
-// ─── Speech synthesis ─────────────────────────────────────────────────────────
+// ─── Speech synthesis (female voice) ──────────────────────────────────────────
+
+let _femaleVoice = null
+let _voicesLoaded = false
+
+function loadFemaleVoice() {
+  if (_voicesLoaded) return
+  const voices = window.speechSynthesis?.getVoices() || []
+  if (voices.length === 0) return  // voices not loaded yet
+  _voicesLoaded = true
+
+  // Priority: look for a female English voice
+  // Chrome/Edge expose name hints like "Female", "Zira", "Samantha", "Google UK English Female"
+  const femaleKeywords = ['female', 'zira', 'samantha', 'fiona', 'karen', 'moira', 'tessa', 'veena', 'victoria', 'susan', 'hazel', 'heera', 'linda']
+  const enVoices = voices.filter(v => /^en/i.test(v.lang))
+
+  // First try: explicit female keyword match
+  _femaleVoice = enVoices.find(v =>
+    femaleKeywords.some(kw => v.name.toLowerCase().includes(kw))
+  )
+
+  // Second try: any en-IN voice (good for Indian accent)
+  if (!_femaleVoice) _femaleVoice = enVoices.find(v => /en.IN/i.test(v.lang))
+
+  // Third try: any English voice
+  if (!_femaleVoice && enVoices.length > 0) _femaleVoice = enVoices[0]
+
+  if (_femaleVoice) console.info('[Alita Voice] Selected voice:', _femaleVoice.name, _femaleVoice.lang)
+}
+
+// Voices load async in Chrome — listen for the event
+if (typeof window !== 'undefined' && window.speechSynthesis) {
+  window.speechSynthesis.onvoiceschanged = loadFemaleVoice
+  loadFemaleVoice()  // also try immediately
+}
 
 function speak(text) {
   if (!text || !window.speechSynthesis) return
   window.speechSynthesis.cancel()
+  loadFemaleVoice()   // ensure we've tried to load
   const utt = new SpeechSynthesisUtterance(text)
+  if (_femaleVoice) utt.voice = _femaleVoice
   utt.rate   = 1.05
-  utt.pitch  = 1.0
+  utt.pitch  = 1.15   // slightly higher for a more feminine tone
   utt.volume = 1.0
-  utt.lang   = 'en-IN'
+  utt.lang   = _femaleVoice?.lang || 'en-IN'
   window.speechSynthesis.speak(utt)
 }
 
-// ─── Gemini API call (with retry on 429) ──────────────────────────────────────
+// ─── Groq API call (with retry on 429) ────────────────────────────────────────
 
 let _lastCallTime = 0
 
-async function callGemini(command, signal) {
-  if (!GEMINI_API_KEY) throw new Error('No Gemini API key configured')
+async function callGroq(command, signal) {
+  if (!GROQ_API_KEY) throw new Error('No Groq API key configured')
 
   // Enforce minimum interval between calls to avoid rate-limit bursts
   const now = Date.now()
@@ -124,37 +161,41 @@ async function callGemini(command, signal) {
 
   const payload = {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${GROQ_API_KEY}`,
+    },
     signal,
     body: JSON.stringify({
-      contents: [{ parts: [{ text: command }] }],
-      systemInstruction: { parts: [{ text: INTENT_SYSTEM_PROMPT }] },
-      generationConfig: {
-        responseMimeType: 'application/json',
-        temperature: 0.1,
-        maxOutputTokens: 200,
-      },
+      model: GROQ_MODEL,
+      messages: [
+        { role: 'system', content: INTENT_SYSTEM_PROMPT },
+        { role: 'user',   content: command },
+      ],
+      temperature: 0.1,
+      max_tokens: 200,
+      response_format: { type: 'json_object' },
     }),
   }
 
   // First attempt
   _lastCallTime = Date.now()
-  let res = await fetch(`${GEMINI_URL}?key=${GEMINI_API_KEY}`, payload)
+  let res = await fetch(GROQ_URL, payload)
 
   // Retry once on 429 (rate limit) after a 1.5 s backoff
   if (res.status === 429) {
-    console.warn('[Alita Voice] Gemini 429 — retrying in 1.5 s …')
+    console.warn('[Alita Voice] Groq 429 — retrying in 1.5 s …')
     await new Promise(r => setTimeout(r, 1500))
     if (signal.aborted) throw new Error('Aborted')
     _lastCallTime = Date.now()
-    res = await fetch(`${GEMINI_URL}?key=${GEMINI_API_KEY}`, payload)
+    res = await fetch(GROQ_URL, payload)
   }
 
-  if (!res.ok) throw new Error(`Gemini ${res.status}`)
+  if (!res.ok) throw new Error(`Groq ${res.status}`)
 
   const data = await res.json()
-  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text
-  if (!text) throw new Error('Empty Gemini response')
+  const text = data?.choices?.[0]?.message?.content
+  if (!text) throw new Error('Empty Groq response')
 
   return JSON.parse(text)
 }
@@ -432,14 +473,14 @@ export default function useVoiceCommands({
 
     let intent
     try {
-      // 3-second timeout on Gemini API
+      // 3-second timeout on Groq API
       const controller = new AbortController()
       const timeoutId = setTimeout(() => controller.abort(), 3000)
-      intent = await callGemini(command, controller.signal)
+      intent = await callGroq(command, controller.signal)
       clearTimeout(timeoutId)
-      console.info('[Alita Voice] Gemini intent:', intent)
+      console.info('[Alita Voice] Groq intent:', intent)
     } catch (err) {
-      console.warn('[Alita Voice] Gemini failed, using local fallback:', err.message)
+      console.warn('[Alita Voice] Groq failed, using local fallback:', err.message)
       intent = localFallback(command)
       console.info('[Alita Voice] Fallback intent:', intent)
     }

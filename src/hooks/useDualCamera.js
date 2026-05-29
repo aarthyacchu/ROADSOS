@@ -91,12 +91,32 @@ export default function useDualCamera() {
   }, [])
 
   // ── Front camera (laptop webcam) ─────────────────────────────────────────────
+  // Explicitly prefer the built-in webcam to avoid grabbing virtual cameras
+  // (e.g. iVCam) that are meant for the back camera.
   useEffect(() => {
     let stream = null
 
     async function startFrontCam() {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
+        // First, try to find the built-in webcam by filtering out virtual cameras
+        const VIRTUAL_KEYWORDS = ['ivcam', 'e2esoft', 'virtual', 'obs', 'snap', 'manycam', 'epoccam', 'ndisptr', 'droidcam']
+        let constraints = { video: true, audio: false }
+
+        try {
+          const devices = await navigator.mediaDevices.enumerateDevices()
+          const videoCams = devices.filter(d => d.kind === 'videoinput')
+          const builtIn = videoCams.find(d =>
+            !VIRTUAL_KEYWORDS.some(kw => d.label.toLowerCase().includes(kw))
+          )
+          if (builtIn) {
+            constraints = { video: { deviceId: { ideal: builtIn.deviceId } }, audio: false }
+            console.log('[useDualCamera] Front cam: preferring built-in device:', builtIn.label)
+          }
+        } catch (_) {
+          // enumerateDevices failed — fall back to generic { video: true }
+        }
+
+        stream = await navigator.mediaDevices.getUserMedia(constraints)
         setFrontStream(stream)
         setError(null)
         if (frontVideoRef.current) {
@@ -195,6 +215,21 @@ export default function useDualCamera() {
         ivcamStreamRef.current = stream
         setBackError(null)
 
+        // ── Listen for track ended (iVCam disconnect / app close) ──────────
+        const videoTrack = stream.getVideoTracks()[0]
+        if (videoTrack) {
+          videoTrack.addEventListener('ended', () => {
+            if (cancelled) return
+            console.warn('[iVCam] Video track ended — device disconnected')
+            setBackError('iVCam disconnected. Reconnecting…')
+            ivcamStreamRef.current = null
+            // Auto-retry after a short delay
+            setTimeout(() => {
+              if (!cancelled) setIvcamRetryKey(k => k + 1)
+            }, 2000)
+          })
+        }
+
         // ── Step 4: wire stream to video ref ────────────────────────────────
         // The <video> element may not be mounted yet (it renders only when
         // appType === IVCAM). Poll with requestAnimationFrame until it appears.
@@ -237,6 +272,8 @@ export default function useDualCamera() {
 
   // ── Hidden canvas sampler for M5 (COCO-SSD) ─────────────────────────────────
   // Every 200ms, draw either the MJPEG img or the iVCam hidden video onto the canvas.
+  // Also performs liveness detection: if drawImage succeeds and the source has
+  // valid dimensions, clear any backError (MJPEG onload is unreliable).
   useEffect(() => {
     function sample() {
       const canvas = backCanvasRef.current
@@ -258,6 +295,17 @@ export default function useDualCamera() {
           canvas.height = h
         }
         ctx.drawImage(sourceEl, 0, 0, w, h)
+
+        // ── Liveness check for MJPEG streams ────────────────────────────────
+        // If the source has real dimensions, the stream IS alive.
+        // Clear backError even if onload never fired (common with MJPEG).
+        const realW = sourceEl.naturalWidth || sourceEl.videoWidth || 0
+        if (realW > 0) {
+          // Reset retry counter and clear error so the <img> becomes visible
+          backRetryRef.current = 0
+          clearTimeout(backRetryTimer.current)
+          setBackError(null)
+        }
       } catch (_) {
         // drawImage can throw if img not yet decoded — silently ignore
       }
@@ -306,7 +354,9 @@ export default function useDualCamera() {
   const backRetryTimer = useRef(null)
 
   const handleBackImgError = useCallback(() => {
-    if (backRetryRef.current < 5) {
+    // MJPEG streams commonly fire onerror during initial connection setup
+    // before frames start flowing. Be generous with retries.
+    if (backRetryRef.current < 15) {
       backRetryRef.current += 1
       backRetryTimer.current = setTimeout(() => {
         if (backImgRef.current) {

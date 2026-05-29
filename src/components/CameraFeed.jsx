@@ -78,6 +78,9 @@ export default function CameraFeed({
       )}
 
       {/* ── Back camera: MJPEG <img> ──────────────────────────────────────── */}
+      {/* NOTE: MJPEG streams don't reliably fire onload. Keep the <img> in the
+          DOM even during errors (using visibility:hidden) so the canvas sampler
+          can detect liveness via naturalWidth and auto-clear the error. */}
       {!isFront && !isIvcam && (
         <img
           ref={imgRef}
@@ -91,7 +94,7 @@ export default function CameraFeed({
             width: '100%',
             height: '100%',
             objectFit: 'cover',
-            display: !backError ? 'block' : 'none',
+            visibility: backError ? 'hidden' : 'visible',
             zIndex: 1,
           }}
         />
@@ -110,7 +113,7 @@ export default function CameraFeed({
             width: '100%',
             height: '100%',
             objectFit: 'cover',
-            display: !backError ? 'block' : 'none',
+            visibility: backError ? 'hidden' : 'visible',
             zIndex: 1,
           }}
         />

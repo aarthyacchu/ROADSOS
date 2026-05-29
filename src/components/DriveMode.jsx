@@ -6,6 +6,8 @@ import { BACK_CAM_TYPE } from '../hooks/useDualCamera'
 import useDualCamera from '../hooks/useDualCamera'
 import TopBar from './TopBar'
 import CameraFeed from './CameraFeed'
+import DriverMonitor from '../modules/DriverMonitor'
+import RoadMonitor from '../modules/RoadMonitor'
 
 // ─── Fix Leaflet default marker icons broken by bundlers ──────────────────────
 delete L.Icon.Default.prototype._getIconUrl
@@ -116,6 +118,12 @@ const POI_TYPES = {
   'mosque':         [['amenity','place_of_worship'],['religion','muslim']],
   'temple':         [['amenity','place_of_worship']],
   'church':         [['amenity','place_of_worship'],['religion','christian']],
+
+  // ── Puncture / Tyre ──────────────────────────────────────────────────────
+  'puncture shop':  [['shop','tyres'],['amenity','bicycle_repair_station']],
+  'tyre shop':      [['shop','tyres']],
+  'tire shop':      [['shop','tyres']],
+  'puncture':       [['shop','tyres'],['amenity','bicycle_repair_station']],
 }
 
 // Extract POI type + OSM tags from a natural language query.
@@ -139,6 +147,17 @@ function buildOverpassQuery(tags, lat, lon, radiusM) {
   return `[out:json][timeout:25];\n(\n${filters}\n);\nout center;`
 }
 
+// ─── Alert type → visual config ──────────────────────────────────────────────
+const ALERT_CONFIG = {
+  drowsy:     { icon: '😴', color: '#f59e0b', border: 'rgba(245,158,11,0.45)', bg: 'rgba(245,158,11,0.1)',  label: 'DROWSY'      },
+  distracted: { icon: '👀', color: '#ef4444', border: 'rgba(239,68,68,0.45)',  bg: 'rgba(239,68,68,0.1)',  label: 'DISTRACTED'  },
+  headDown:   { icon: '⬇️', color: '#ef4444', border: 'rgba(239,68,68,0.45)',  bg: 'rgba(239,68,68,0.1)',  label: 'HEAD DOWN'   },
+  missing:    { icon: '🚨', color: '#a855f7', border: 'rgba(168,85,247,0.45)', bg: 'rgba(168,85,247,0.1)', label: 'NO FACE'     },
+  pedestrian: { icon: '🚶', color: '#f59e0b', border: 'rgba(245,158,11,0.45)', bg: 'rgba(245,158,11,0.1)', label: 'PEDESTRIAN'  },
+  vehicle:    { icon: '🚗', color: '#ef4444', border: 'rgba(239,68,68,0.45)',  bg: 'rgba(239,68,68,0.1)',  label: 'VEHICLE'     },
+  collision:  { icon: '💥', color: '#dc2626', border: 'rgba(220,38,38,0.65)',  bg: 'rgba(220,38,38,0.18)', label: 'COLLISION!'  },
+}
+
 // ─── DriveMode ────────────────────────────────────────────────────────────────
 export default function DriveMode() {
   const { monitorMode, mapQuery, gps } = useApp()
@@ -154,6 +173,61 @@ export default function DriveMode() {
     onImgLoad: cam.handleBackImgLoad, ivcamVideoRef: cam.ivcamVideoRef, isIvcam,
   }
 
+  // ── Unified alert state (DriverMonitor + RoadMonitor) ────────────────────
+  const [activeAlert, setActiveAlert] = useState(null)   // { type, message }
+  const alertTimerRef = useRef(null)
+
+  // Overlay canvas ref for RoadMonitor bounding boxes
+  const overlayCanvasRef = useRef(null)
+  const roadMonitorStartedRef = useRef(false)
+
+  const handleAlert = useCallback((type, message) => {
+    setActiveAlert({ type, message })
+    if (alertTimerRef.current) clearTimeout(alertTimerRef.current)
+    // Critical alerts (collision) stay longer
+    const duration = type === 'collision' ? 8000 : 5000
+    alertTimerRef.current = setTimeout(() => setActiveAlert(null), duration)
+  }, [])
+
+  const dismissAlert = useCallback(() => {
+    setActiveAlert(null)
+    if (alertTimerRef.current) clearTimeout(alertTimerRef.current)
+  }, [])
+
+  // ── Start DriverMonitor when front stream is ready ───────────────────────
+  useEffect(() => {
+    const videoEl = document.getElementById('front-video')
+    if (!cam.frontStream || !videoEl) return
+
+    DriverMonitor.start(videoEl, handleAlert)
+
+    return () => {
+      DriverMonitor.stop()
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cam.frontStream])
+
+  // ── Start RoadMonitor when the overlay canvas + back canvas are ready ────
+  // We use a ref callback on the overlay canvas to know when it mounts,
+  // then start RoadMonitor once both canvases are available.
+  const overlayRefCallback = useCallback((node) => {
+    overlayCanvasRef.current = node
+    if (node && cam.getBackCanvas && !roadMonitorStartedRef.current) {
+      roadMonitorStartedRef.current = true
+      RoadMonitor.start(cam.getBackCanvas, node, handleAlert)
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cam.getBackCanvas, handleAlert])
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      RoadMonitor.stop()
+      roadMonitorStartedRef.current = false
+      if (alertTimerRef.current) clearTimeout(alertTimerRef.current)
+    }
+  }, [])
+
   return (
     <div className="flex flex-col w-full h-full fade-in" style={{ background: '#0a0a0a' }}>
       <TopBar
@@ -163,12 +237,31 @@ export default function DriveMode() {
         backError={cam.backError} retryIvcam={cam.retryIvcam}
       />
 
+      {/* ── Camera row ────────────────────────────────────────────────────── */}
       <div
         className="flex gap-px flex-shrink-0"
         style={{ background: '#050505', flex: isMap ? 'none' : 1, height: isMap ? '28%' : undefined, minHeight: 0 }}
       >
         <CameraFeed id="cam-driver" label="Driver" compact={isMap} {...frontProps} />
-        <CameraFeed id="cam-road"   label="Road"   compact={isMap} {...backProps}  />
+
+        {/* Back cam wrapper — needs position:relative for overlay canvas
+             AND display:flex so CameraFeed's flex:1 stretches it to fill */}
+        <div style={{ flex: 1, position: 'relative', minWidth: 0, overflow: 'hidden', display: 'flex' }}>
+          <CameraFeed id="cam-road" label="Road" compact={isMap} {...backProps} />
+
+          {/* ── Overlay canvas for RoadMonitor bounding boxes ─────────────── */}
+          <canvas
+            ref={overlayRefCallback}
+            style={{
+              position: 'absolute',
+              top: 0, left: 0,
+              width: '100%', height: '100%',
+              pointerEvents: 'none',
+              zIndex: 10,
+            }}
+            aria-hidden="true"
+          />
+        </div>
       </div>
 
       {isMap && <div className="h-px w-full flex-shrink-0" style={{ background: 'rgba(239,68,68,0.25)' }} />}
@@ -179,7 +272,82 @@ export default function DriveMode() {
         </div>
       )}
 
+      {/* Hidden canvas for frame snapshots (managed by useDualCamera) */}
       <canvas ref={cam.backCanvasRef} style={{ display: 'none', position: 'absolute', pointerEvents: 'none' }} aria-hidden="true" />
+
+      {/* ── Alert banner — covers both DriverMonitor + RoadMonitor ────────── */}
+      {activeAlert && (() => {
+        const cfg = ALERT_CONFIG[activeAlert.type] ?? ALERT_CONFIG.distracted
+        return (
+          <div
+            id="driver-alert-banner"
+            role="alert"
+            aria-live="assertive"
+            style={{
+              position: 'absolute',
+              top: 64,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 9999,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              padding: '10px 18px',
+              borderRadius: 12,
+              background: cfg.bg,
+              border: `1px solid ${cfg.border}`,
+              backdropFilter: 'blur(18px)',
+              WebkitBackdropFilter: 'blur(18px)',
+              boxShadow: `0 4px 32px ${cfg.border}`,
+              animation: 'driver-alert-in 0.3s cubic-bezier(.22,1,.36,1)',
+              maxWidth: '90vw',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <style>{`
+              @keyframes driver-alert-in {
+                from { opacity: 0; transform: translateX(-50%) translateY(-10px); }
+                to   { opacity: 1; transform: translateX(-50%) translateY(0);    }
+              }
+            `}</style>
+
+            <span style={{ fontSize: 20, lineHeight: 1, flexShrink: 0 }}>{cfg.icon}</span>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+              <span style={{
+                fontFamily: "'Orbitron', sans-serif",
+                fontSize: 8,
+                letterSpacing: '0.18em',
+                color: cfg.color,
+                textTransform: 'uppercase',
+                fontWeight: 700,
+              }}>{cfg.label}</span>
+              <span style={{
+                fontFamily: "'Inter', sans-serif",
+                fontSize: 13,
+                fontWeight: 600,
+                color: '#f1f5f9',
+              }}>{activeAlert.message}</span>
+            </div>
+
+            <button
+              onClick={dismissAlert}
+              aria-label="Dismiss alert"
+              style={{
+                marginLeft: 8,
+                width: 22, height: 22,
+                borderRadius: '50%',
+                border: `1px solid ${cfg.border}`,
+                background: 'transparent',
+                color: cfg.color,
+                cursor: 'pointer',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                flexShrink: 0, fontSize: 14, lineHeight: 1,
+              }}
+            >×</button>
+          </div>
+        )
+      })()}
     </div>
   )
 }
