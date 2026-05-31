@@ -25,8 +25,8 @@ Simply double-click `start.bat` in the project root. This will:
 If you prefer to start servers separately:
 
 ```bash
-# Terminal 1 - Signaling Server
-npm run dev:signal
+# Terminal 1 - Frame Server
+npm run dev:frame
 
 # Terminal 2 - Dev Server
 npm run dev
@@ -34,11 +34,19 @@ npm run dev
 
 ## Phone Camera Setup
 
-1. Start the app and activate Drive Mode
-2. Copy the pairing link shown in the UI
-3. Open the link on your phone (same WiFi network)
-4. Accept camera permissions
-5. Your phone camera will connect as the back camera
+1. Start the app using `start.bat` or manually run:
+   ```bash
+   npm run dev:frame  # Terminal 1
+   npm run dev        # Terminal 2
+   ```
+2. Activate Drive Mode in the desktop app
+3. Click the settings gear icon in the top bar
+4. Scan the QR code with your phone OR copy the pairing link
+5. Open the link on your phone (must be on same WiFi network)
+6. Allow camera permissions when prompted
+7. The phone camera will auto-start and stream frames to the desktop
+
+**Note:** No HTTPS or certificate setup required. The phone captures frames and POSTs them as JPEG images to the local frame server (port 8789). The desktop polls this endpoint and draws frames to a hidden canvas for TensorFlow object detection.
 
 ## Voice Commands
 

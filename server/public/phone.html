@@ -3,192 +3,111 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Alita Phone Camera Publisher</title>
+  <title>Alita Phone Camera</title>
   <style>
-    body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:#020617; color:#e2e8f0; }
-    .wrap { max-width: 900px; margin: 0 auto; padding: 16px; }
-    .card { background: rgba(15,23,42,.85); border:1px solid rgba(148,163,184,.2); border-radius: 14px; padding: 12px; }
-    video { width: 100%; border-radius: 12px; background: #000; }
-    .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
-    button, input { padding:10px 12px; border-radius:10px; border:1px solid rgba(148,163,184,.3); background:rgba(15,23,42,.9); color:#e2e8f0; }
-    button { cursor:pointer; }
-    .ok { color:#34d399; }
-    .bad { color:#f87171; }
-    .muted { color:#94a3b8; font-size: 13px; }
+    body { margin:0; background:#020617; color:#e2e8f0; font-family:system-ui,sans-serif; }
+    .wrap { max-width:500px; margin:0 auto; padding:16px; }
+    video { width:100%; border-radius:12px; background:#000; }
+    .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; align-items:center; }
+    input { flex:1; padding:10px 12px; border-radius:10px; border:1px solid rgba(148,163,184,.3); background:rgba(15,23,42,.9); color:#e2e8f0; font-size:13px; }
+    button { padding:10px 16px; border-radius:10px; border:none; background:rgba(139,92,246,0.8); color:white; font-weight:600; cursor:pointer; }
+    .status { font-size:13px; margin-top:8px; }
+    .ok { color:#34d399; } .bad { color:#f87171; } .muted { color:#94a3b8; }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <h2>Alita Phone Camera Publisher</h2>
-    <p class="muted">Keep this page open on your phone while driving demo mode is active.</p>
-
-    <div class="card">
-      <video id="preview" autoplay playsinline muted></video>
-      <div class="row">
-        <input id="signal" style="min-width:320px;flex:1" />
-        <input id="room" style="width:180px" />
-      </div>
-      <div class="row">
-        <button id="startBtn">Start Publishing</button>
-        <button id="stopBtn">Stop</button>
-        <span id="status" class="muted">Idle</span>
-      </div>
+    <h2 style="color:#a78bfa;margin-bottom:4px">Alita Back Camera</h2>
+    <p class="muted" style="font-size:13px;margin-bottom:12px">Keep this open while driving.</p>
+    <video id="preview" autoplay playsinline muted></video>
+    <div class="row">
+      <input id="serverUrl" placeholder="http://192.168.1.x:8789" />
+      <button id="startBtn">Start</button>
+      <button id="stopBtn">Stop</button>
     </div>
+    <div class="status muted" id="status">Idle</div>
   </div>
+
+  <canvas id="canvas" style="display:none"></canvas>
 
   <script>
     const url = new URL(window.location.href)
-    const signalInput = document.getElementById('signal')
-    const roomInput = document.getElementById('room')
-    signalInput.value = url.searchParams.get('signal') || `wss://${window.location.hostname}:8788/ws`
-    roomInput.value = url.searchParams.get('room') || 'alita-road'
+    const defaultServer = url.searchParams.get('server') || `http://${window.location.hostname}:8789`
+    document.getElementById('serverUrl').value = defaultServer
 
-    const statusEl = document.getElementById('status')
     const preview = document.getElementById('preview')
+    const canvas = document.getElementById('canvas')
+    const ctx = canvas.getContext('2d')
+    const statusEl = document.getElementById('status')
 
-    let ws = null
-    let pc = null
     let stream = null
+    let timer = null
 
-    function setStatus(message, ok) {
-      statusEl.textContent = message
-      statusEl.className = ok === true ? 'ok' : ok === false ? 'bad' : 'muted'
-    }
-
-    function logDiagnostics() {
-      console.log('navigator', navigator)
-      console.log('mediaDevices', navigator.mediaDevices)
-      console.log('secureContext', window.isSecureContext)
-      console.log('origin', window.location.origin)
-      console.log('protocol', window.location.protocol)
-      console.log('userAgent', navigator.userAgent)
-    }
-
-    function getCameraApiFailureReason() {
-      if (!window.isSecureContext) {
-        return 'Insecure context: camera API requires HTTPS or localhost.'
-      }
-      if (!navigator || !navigator.mediaDevices) {
-        return 'navigator.mediaDevices is unavailable in this browser/context.'
-      }
-      if (typeof navigator.mediaDevices.getUserMedia !== 'function') {
-        return 'getUserMedia() is not supported by this browser.'
-      }
-      return null
-    }
-
-    async function acquireCameraStream() {
-      const reason = getCameraApiFailureReason()
-      if (reason) {
-        throw new Error(`${reason} Open the page via HTTPS or localhost.`)
-      }
-
-      return navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: 'environment' },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-          frameRate: { ideal: 24, max: 30 },
-        },
-        audio: false,
-      })
+    function setStatus(msg, cls) {
+      statusEl.textContent = msg
+      statusEl.className = 'status ' + (cls || 'muted')
     }
 
     async function start() {
-      stop(false)
-      logDiagnostics()
-      setStatus('Requesting phone camera...', null)
-
-      try {
-        stream = await acquireCameraStream()
-      } catch (e) {
-        console.error('[phone] camera acquisition failed:', e)
-        setStatus(`Camera failed: ${e.message}`, false)
+      stop()
+      setStatus('Requesting camera...', 'muted')
+      
+      // Check if camera API is available
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setStatus('Camera API not available. Use HTTPS or Chrome/Edge browser.', 'bad')
         return
       }
 
-      preview.srcObject = stream
-
-      pc = new RTCPeerConnection({
-        iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-        iceCandidatePoolSize: 8,
-      })
-
-      stream.getTracks().forEach((track) => pc.addTrack(track, stream))
-
-      ws = new WebSocket(signalInput.value)
-
-      ws.onopen = () => {
-        ws.send(JSON.stringify({ type: 'join', role: 'publisher', room: roomInput.value }))
-        setStatus('Signaling connected. Waiting for laptop viewer...', null)
+      // Check if we're in a secure context
+      if (!window.isSecureContext && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
+        setStatus('Camera requires HTTPS. Try: chrome://flags/#unsafely-treat-insecure-origin-as-secure', 'bad')
+        return
       }
-
-      ws.onmessage = async (event) => {
-        let msg
-        try { msg = JSON.parse(event.data) } catch { return }
-
-        if (msg.type === 'peer-ready') {
-          setStatus('Laptop connected. Negotiating WebRTC...', null)
-          return
-        }
-
-        if (msg.type === 'offer' && msg.sdp) {
-          try {
-            await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp))
-            const answer = await pc.createAnswer()
-            await pc.setLocalDescription(answer)
-            ws.send(JSON.stringify({ type: 'answer', role: 'publisher', room: roomInput.value, sdp: answer }))
-          } catch (e) {
-            setStatus(`Offer handling failed: ${e.message}`, false)
-          }
-          return
-        }
-
-        if (msg.type === 'candidate' && msg.candidate) {
-          try { await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)) } catch (err) { console.warn('[phone] addIceCandidate failed', err) }
-        }
-      }
-
-      ws.onerror = () => setStatus('Signaling error', false)
-      ws.onclose = () => setStatus('Signaling closed', false)
-
-      pc.onicecandidate = (event) => {
-        if (!event.candidate || !ws || ws.readyState !== WebSocket.OPEN) return
-        ws.send(JSON.stringify({ type: 'candidate', role: 'publisher', room: roomInput.value, candidate: event.candidate }))
-      }
-
-      pc.onconnectionstatechange = () => {
-        const s = pc.connectionState
-        if (s === 'connected') setStatus('Publishing live to laptop', true)
-        else if (s === 'failed' || s === 'disconnected') setStatus(`Peer ${s}`, false)
-        else setStatus(`Peer ${s}`, null)
+      
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false
+        })
+        preview.srcObject = stream
+        await new Promise(r => { preview.onloadedmetadata = r })
+        
+        canvas.width = preview.videoWidth
+        canvas.height = preview.videoHeight
+        
+        setStatus('Streaming...', 'ok')
+        
+        const serverUrl = document.getElementById('serverUrl').value.trim()
+        timer = setInterval(() => sendFrame(serverUrl), 100)
+      } catch(e) {
+        setStatus('Camera error: ' + e.message, 'bad')
       }
     }
 
-    function stop(updateStatus = true) {
-      if (ws) {
-        try { ws.close() } catch (err) { console.warn('[phone] ws close failed', err) }
-        ws = null
+    async function sendFrame(serverUrl) {
+      if (!stream) return
+      
+      try {
+        ctx.drawImage(preview, 0, 0, canvas.width, canvas.height)
+        const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.7))
+        await fetch(serverUrl + '/frame', { method: 'POST', body: blob, headers: { 'Content-Type': 'image/jpeg' } })
+      } catch(e) {
+        setStatus('Upload error: ' + e.message, 'bad')
       }
+    }
 
-      if (pc) {
-        try { pc.close() } catch (err) { console.warn('[phone] pc close failed', err) }
-        pc = null
-      }
-
-      if (stream) {
-        stream.getTracks().forEach((t) => t.stop())
-        stream = null
-      }
-
+    function stop() {
+      clearInterval(timer)
+      timer = null
+      if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null }
       preview.srcObject = null
-      if (updateStatus) setStatus('Stopped', null)
+      setStatus('Stopped', 'muted')
     }
 
     document.getElementById('startBtn').onclick = start
-    document.getElementById('stopBtn').onclick = () => stop(true)
+    document.getElementById('stopBtn').onclick = stop
 
-    logDiagnostics()
+    // Auto-start
     start()
   </script>
 </body>

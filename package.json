@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "dev:signal": "node server/webrtc-server.js",
+    "dev:frame": "node server/frame-server.js",
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview"

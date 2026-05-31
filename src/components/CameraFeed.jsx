@@ -15,12 +15,13 @@ export default function CameraFeed({
   ivcamVideoRef,
   isIvcam = false,
   backVideoRef,
+  backConnected = false,
 }) {
   const isFront = !!videoRef
   const isWebRtcBack = !isFront && !!backVideoRef
 
   const hasLiveFront = !!stream && !error
-  const hasLiveBack = isWebRtcBack ? !backError : (isIvcam ? true : (!!streamUrl && !backError))
+  const hasLiveBack = isWebRtcBack ? !backError : (isIvcam ? true : (backConnected && !backError))
   const hasLive = isFront ? hasLiveFront : hasLiveBack
   const displayError = isFront ? error : backError
 

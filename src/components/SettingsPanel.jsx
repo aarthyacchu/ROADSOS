@@ -54,15 +54,13 @@ export default function SettingsPanel({
   pairingLink,
 }) {
   const [draftSignalUrl, setDraftSignalUrl] = useState(backStreamUrl)
-  const [draftRoom, setDraftRoom] = useState(roomId || 'alita-road')
   const inputRef = useRef(null)
 
   useEffect(() => {
     if (!isOpen) return
     setDraftSignalUrl(backStreamUrl)
-    setDraftRoom(roomId || 'alita-road')
     setTimeout(() => inputRef.current?.focus(), 80)
-  }, [isOpen, backStreamUrl, roomId])
+  }, [isOpen, backStreamUrl])
 
   if (!isOpen) return null
 
@@ -132,7 +130,7 @@ export default function SettingsPanel({
         </div>
 
         <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
-          {/* Signaling WebSocket URL */}
+          {/* Frame Server URL */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <label style={{
               fontSize: 11,
@@ -142,7 +140,7 @@ export default function SettingsPanel({
               textTransform: 'uppercase',
               fontFamily: "'Inter',sans-serif",
             }}>
-              SIGNALING WEBSOCKET URL
+              FRAME SERVER URL
             </label>
             <input
               ref={inputRef}
@@ -175,7 +173,7 @@ export default function SettingsPanel({
             fontFamily: "'Inter',sans-serif",
           }}>
             <div style={{ fontWeight: 600, marginBottom: 6, color: '#c4b5fd' }}>
-              Open this exact URL on phone browser:
+              Open on phone browser (same WiFi):
             </div>
             
             {/* QR Code */}

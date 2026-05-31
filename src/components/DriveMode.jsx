@@ -311,6 +311,7 @@ export default function DriveMode() {
             onImgLoad={cam.handleBackImgLoad}
             ivcamVideoRef={cam.ivcamVideoRef}
             isIvcam={false}
+            backConnected={cam.backConnected}
           />
 
           <canvas

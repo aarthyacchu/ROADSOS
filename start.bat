@@ -3,10 +3,10 @@ echo ========================================
 echo   Starting RoadSOS - Alita
 echo ========================================
 echo.
-echo Starting WebRTC Signaling Server...
-start "RoadSOS - Signaling Server" cmd /k "node server/webrtc-server.js"
+echo Starting Frame Server...
+start "RoadSOS - Frame Server" cmd /k "node server/frame-server.js"
 
-echo Waiting 2 seconds for signaling server to initialize...
+echo Waiting 2 seconds for frame server to initialize...
 timeout /t 2 /nobreak >nul
 
 echo.
@@ -18,7 +18,7 @@ echo ========================================
 echo   Both servers are starting!
 echo ========================================
 echo.
-echo Signaling Server: https://localhost:8788
+echo Frame Server: http://localhost:8789
 echo Dev Server: Will open automatically
 echo.
 echo Press any key to exit this window...
