@@ -65,58 +65,161 @@ export default function TopBar({
 
   return (
     <>
-      <div className="slide-down flex items-center justify-between px-4 h-12 flex-shrink-0 z-50" style={{ background: 'rgba(10,10,10,0.92)', backdropFilter: 'blur(16px)', borderBottom: '1px solid rgba(255,255,255,0.07)' }}>
-        <div className="flex items-center gap-3">
-          <div className="flex items-center justify-center w-7 h-7 rounded" style={{ background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.3)' }}>
-            <span style={{ color: '#ef4444', fontSize: 14, fontFamily: "'Orbitron', sans-serif", fontWeight: 900 }}>A</span>
+      <div style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        padding: '0 16px',
+        height: 52,
+        flexShrink: 0,
+        background: 'rgba(9,9,11,0.95)',
+        borderBottom: '1px solid rgba(139,92,246,0.2)',
+        backdropFilter: 'blur(20px)',
+        WebkitBackdropFilter: 'blur(20px)',
+        position: 'relative',
+        zIndex: 50,
+      }}>
+        {/* Left section - branding */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          {/* Logo badge */}
+          <div style={{
+            width: 32,
+            height: 32,
+            borderRadius: 8,
+            background: 'linear-gradient(135deg, #7c3aed, #a855f7)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            boxShadow: '0 0 16px rgba(139,92,246,0.5)',
+            border: '1px solid rgba(168,85,247,0.4)',
+            flexShrink: 0,
+          }}>
+            <span style={{
+              color: 'white',
+              fontSize: 14,
+              fontFamily: "'Orbitron',sans-serif",
+              fontWeight: 900,
+            }}>A</span>
           </div>
-          <span style={{ fontFamily: "'Orbitron', sans-serif", fontSize: 13, letterSpacing: '0.12em', color: 'rgba(255,255,255,0.9)', fontWeight: 600 }}>
-            ALITA - DRIVE MODE
-          </span>
-          <div className="flex items-center gap-1.5 ml-2">
-            <span className="live-dot w-1.5 h-1.5 rounded-full" style={{ background: '#22c55e', boxShadow: '0 0 4px #22c55e' }} />
-            <span className="text-xs" style={{ color: '#22c55e', letterSpacing: '0.1em', fontWeight: 500 }}>ACTIVE</span>
+
+          {/* Title */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+            <span style={{
+              fontFamily: "'Orbitron',sans-serif",
+              fontSize: 12,
+              fontWeight: 700,
+              letterSpacing: '0.15em',
+              color: '#f1f5f9',
+            }}>ALITA</span>
+            <span style={{
+              fontSize: 9,
+              letterSpacing: '0.2em',
+              color: '#7c3aed',
+              textTransform: 'uppercase',
+              fontFamily: "'Inter',sans-serif",
+            }}>Drive Mode</span>
+          </div>
+
+          {/* Active pill */}
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 5,
+            padding: '3px 10px',
+            borderRadius: 20,
+            background: 'rgba(34,197,94,0.1)',
+            border: '1px solid rgba(34,197,94,0.3)',
+            marginLeft: 4,
+          }}>
+            <div style={{
+              width: 6,
+              height: 6,
+              borderRadius: '50%',
+              background: '#22c55e',
+              boxShadow: '0 0 6px #22c55e',
+              animation: 'pulse-dot 1.4s ease infinite',
+            }} />
+            <span style={{
+              fontSize: 9,
+              fontWeight: 600,
+              color: '#22c55e',
+              letterSpacing: '0.12em',
+              fontFamily: "'Orbitron',sans-serif",
+            }}>ACTIVE</span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        {/* Right section - icon buttons */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {/* Map/Monitor toggle */}
           <button
             id="topbar-mode-toggle"
             onClick={() => setUIMode(isMonitoring ? 'map' : 'monitoring')}
             title={isMonitoring ? 'Switch to Map Mode' : 'Switch to Monitor Mode'}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium transition-all duration-200 cursor-pointer border-0"
             style={{
-              background: isMonitoring ? 'rgba(59,130,246,0.12)' : 'rgba(6,182,212,0.12)',
-              border: `1px solid ${isMonitoring ? 'rgba(59,130,246,0.3)' : 'rgba(6,182,212,0.3)'}`,
-              color: isMonitoring ? '#93c5fd' : '#67e8f9',
+              width: 36,
+              height: 36,
+              borderRadius: 10,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              border: 'none',
+              background: isMonitoring ? 'rgba(139,92,246,0.2)' : 'rgba(139,92,246,0.08)',
+              border: isMonitoring ? '1px solid rgba(139,92,246,0.5)' : '1px solid rgba(139,92,246,0.2)',
+              color: isMonitoring ? '#a78bfa' : '#94a3b8',
+              boxShadow: isMonitoring ? '0 0 12px rgba(139,92,246,0.3)' : 'none',
+              transition: 'all 0.2s ease',
             }}
           >
             {isMonitoring ? <MapIcon /> : <CamIcon />}
-            <span>{isMonitoring ? 'Map' : 'Monitor'}</span>
           </button>
 
+          {/* Settings gear */}
           <GearButton onClick={() => setSettingsOpen((o) => !o)} active={settingsOpen} />
 
+          {/* Mute button */}
           <button
             id="topbar-mute-btn"
             onClick={toggleMute}
             title={isMuted ? 'Unmute' : 'Mute'}
-            className="flex items-center justify-center w-9 h-9 rounded transition-all duration-200 cursor-pointer border-0"
             style={{
-              background: isMuted ? 'rgba(239,68,68,0.15)' : 'rgba(255,255,255,0.05)',
-              border: `1px solid ${isMuted ? 'rgba(239,68,68,0.3)' : 'rgba(255,255,255,0.1)'}`,
-              color: isMuted ? '#f87171' : 'rgba(255,255,255,0.6)',
+              width: 36,
+              height: 36,
+              borderRadius: 10,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              border: 'none',
+              background: 'rgba(139,92,246,0.08)',
+              border: '1px solid rgba(139,92,246,0.2)',
+              color: isMuted ? '#f87171' : '#94a3b8',
+              transition: 'all 0.2s ease',
             }}
           >
             <MuteIcon muted={isMuted} />
           </button>
 
+          {/* Power/exit button */}
           <button
             id="topbar-exit-btn"
             onClick={deactivate}
             title="Exit Drive Mode"
-            className="flex items-center justify-center w-9 h-9 rounded transition-all duration-200 cursor-pointer border-0"
-            style={{ background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)', color: 'rgba(239,68,68,0.7)' }}
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: 10,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              border: 'none',
+              background: 'rgba(239,68,68,0.08)',
+              border: '1px solid rgba(239,68,68,0.2)',
+              color: '#f87171',
+              transition: 'all 0.2s ease',
+            }}
           >
             <PowerIcon />
           </button>

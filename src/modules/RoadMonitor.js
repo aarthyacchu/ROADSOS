@@ -1,4 +1,4 @@
-const SAMPLE_INTERVAL_MS = 200
+const SAMPLE_INTERVAL_MS = 500  // 2 FPS - reduced from 5 FPS to save CPU for Alita
 const COOLDOWN_MS = 3500
 const MIN_CONF = 0.42
 const VEHICLES = new Set(['car', 'bus', 'truck', 'motorcycle', 'bicycle'])

@@ -1,13 +1,13 @@
 /* ALITA HUD — standalone CSS. No Tailwind required. */
 
 :root {
-  --alita-bg: oklch(0.12 0.04 300);
+  --alita-bg: #09090b;
   --alita-fg: oklch(0.96 0.03 310);
   --alita-muted-fg: oklch(0.65 0.1 310);
   --alita-secondary: oklch(0.22 0.06 300);
 
-  --jarvis-red: oklch(0.7 0.22 310);          /* purple */
-  --jarvis-red-glow: oklch(0.78 0.22 330);    /* magenta glow */
+  --jarvis-red: #7c3aed;          /* primary purple */
+  --jarvis-red-glow: #a78bfa;    /* light purple glow */
   --jarvis-red-dim: oklch(0.5 0.2 300);
   --jarvis-green: oklch(0.78 0.18 330);
 
@@ -23,7 +23,7 @@
   width: 100%;
   min-height: 100vh;
   overflow: hidden;
-  background: var(--alita-bg);
+  background: radial-gradient(ellipse at center, #1a0533 0%, #09090b 65%);
   color: var(--alita-fg);
   font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
 }
@@ -43,8 +43,8 @@
   pointer-events: none;
   opacity: 0.08;
   background-image:
-    linear-gradient(var(--jarvis-red) 1px, transparent 1px),
-    linear-gradient(90deg, var(--jarvis-red) 1px, transparent 1px);
+    linear-gradient(rgba(139,92,246,0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(139,92,246,0.08) 1px, transparent 1px);
   background-size: 48px 48px;
   -webkit-mask-image: radial-gradient(circle at 50% 50%, black 30%, transparent 75%);
           mask-image: radial-gradient(circle at 50% 50%, black 30%, transparent 75%);
@@ -84,7 +84,7 @@
 }
 .alita-topbar-right { gap: 1.5rem; }
 
-.alita-muted { color: var(--alita-muted-fg); }
+.alita-muted { color: #4c1d95; }
 .alita-diag { color: color-mix(in oklab, var(--alita-muted-fg) 70%, transparent); display: none; }
 @media (min-width: 640px) { .alita-diag { display: block; } }
 
@@ -241,8 +241,9 @@
   align-items: center;
   justify-content: center;
   border-radius: 9999px;
-  border: 1px solid color-mix(in oklab, var(--alita-primary) 70%, transparent);
-  background: linear-gradient(to bottom, oklch(0.25 0.15 25), oklch(0.12 0.08 25));
+  border: 1px solid rgba(139,92,246,0.5);
+  background: linear-gradient(135deg, rgba(124,58,237,0.3), rgba(168,85,247,0.2));
+  box-shadow: 0 0 30px rgba(139,92,246,0.3), inset 0 1px 0 rgba(255,255,255,0.1);
   cursor: pointer;
   transition: transform 0.15s ease;
   animation: alita-pulse-core 1.8s ease-in-out infinite;
@@ -289,7 +290,10 @@
   font-weight: 700;
   letter-spacing: 0.35em;
   text-indent: 0.35em;
-  color: var(--alita-fg);
+  background: linear-gradient(135deg, #a78bfa, #7c3aed, #c4b5fd);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
   text-shadow: 0 0 18px var(--jarvis-red), 0 0 40px var(--jarvis-red-dim);
 }
 @media (min-width: 640px) { .alita-title { font-size: 1.875rem; } }
@@ -305,7 +309,7 @@
   font-size: 0.875rem;
   color: var(--alita-muted-fg);
 }
-.alita-accent { color: var(--alita-primary); }
+.alita-accent { color: #a78bfa; }
 .alita-foreground-dim { color: color-mix(in oklab, var(--alita-fg) 70%, transparent); }
 .alita-kbd-line {
   margin-top: 0.5rem;

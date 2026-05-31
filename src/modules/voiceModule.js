@@ -29,7 +29,7 @@ export function initVoiceModule(callbacks = {}) {
   const recognition = new SpeechRecognition()
   recognition.continuous = true
   recognition.interimResults = false
-  recognition.lang = 'en-US'
+  recognition.lang = 'en-IN'
 
   recognition.onresult = (event) => {
     const transcript = Array.from(event.results)

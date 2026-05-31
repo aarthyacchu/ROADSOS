@@ -33,9 +33,9 @@ const STATUS = {
 const BAR_COUNT = 5
 
 const WAVEFORM_COLORS = {
-  [STATUS.IDLE]:    '#22c55e',
-  [STATUS.COMMAND]: '#f59e0b',
-  [STATUS.ERROR]:   '#ef4444',
+  [STATUS.IDLE]:    '#06b6d4', // Cyan
+  [STATUS.COMMAND]: '#ef4444', // Red
+  [STATUS.ERROR]:   '#f59e0b', // Amber
 }
 
 // ─── Groq AI (uses Groq API with user's gsk_ key) ────────────────────────────
@@ -54,6 +54,12 @@ const INTENT_SYSTEM_PROMPT = [
   '- query: the search term if intent is find_place or navigate_to (e.g. "coffee shop", "petrol pump", "hospital"), else null',
   '- response: a short friendly spoken response Alita should say out loud (max 10 words)',
   '- confidence: a number 0-1',
+  '',
+  'IMPORTANT RULES:',
+  '- If user says "show current location", "where am I", "my location", "current position" → intent is "show_location"',
+  '- If user says "find X", "search X", "nearest X" → intent is "find_place" with query=X',
+  '- If user says "drive mode on", "activate", "start driving" → intent is "drive_mode_on"',
+  '- If user says "drive mode off", "deactivate", "stop driving" → intent is "drive_mode_off"',
 ].join(' ')
 
 // ─── Wake-word detection ──────────────────────────────────────────────────────
@@ -104,24 +110,18 @@ let _voicesLoaded = false
 function loadFemaleVoice() {
   if (_voicesLoaded) return
   const voices = window.speechSynthesis?.getVoices() || []
-  if (voices.length === 0) return  // voices not loaded yet
+  if (voices.length === 0) return
   _voicesLoaded = true
 
-  // Priority: look for a female English voice
-  // Chrome/Edge expose name hints like "Female", "Zira", "Samantha", "Google UK English Female"
-  const femaleKeywords = ['female', 'zira', 'samantha', 'fiona', 'karen', 'moira', 'tessa', 'veena', 'victoria', 'susan', 'hazel', 'heera', 'linda']
-  const enVoices = voices.filter(v => /^en/i.test(v.lang))
-
-  // First try: explicit female keyword match
-  _femaleVoice = enVoices.find(v =>
-    femaleKeywords.some(kw => v.name.toLowerCase().includes(kw))
-  )
-
-  // Second try: any en-IN voice (good for Indian accent)
-  if (!_femaleVoice) _femaleVoice = enVoices.find(v => /en.IN/i.test(v.lang))
-
-  // Third try: any English voice
-  if (!_femaleVoice && enVoices.length > 0) _femaleVoice = enVoices[0]
+  // Priority order: Microsoft Zira > Google UK Female > any female voice (same as DriveMode)
+  _femaleVoice = voices.find(v => v.name.includes('Zira')) ||
+                 voices.find(v => v.name.includes('Google UK English Female')) ||
+                 voices.find(v => v.name.includes('Female')) ||
+                 voices.find(v => v.name.toLowerCase().includes('female')) ||
+                 voices.find(v => v.name.includes('Samantha')) ||
+                 voices.find(v => v.name.includes('Victoria')) ||
+                 voices.find(v => v.name.includes('Karen')) ||
+                 voices[0]
 
   if (_femaleVoice) console.info('[Alita Voice] Selected voice:', _femaleVoice.name, _femaleVoice.lang)
 }
@@ -138,10 +138,10 @@ function speak(text) {
   loadFemaleVoice()   // ensure we've tried to load
   const utt = new SpeechSynthesisUtterance(text)
   if (_femaleVoice) utt.voice = _femaleVoice
-  utt.rate   = 1.05
-  utt.pitch  = 1.15   // slightly higher for a more feminine tone
+  utt.rate   = 1.15  // Same as DriveMode - fast, no lag
+  utt.pitch  = 1.0   // Same as DriveMode - natural, mature
   utt.volume = 1.0
-  utt.lang   = _femaleVoice?.lang || 'en-IN'
+  utt.lang   = _femaleVoice?.lang || 'en-US'  // Same as DriveMode
   window.speechSynthesis.speak(utt)
 }
 
@@ -205,27 +205,278 @@ async function callGroq(command, signal) {
 function localFallback(command) {
   const c = command.toLowerCase()
 
-  if (/\b(find|search|look\s*for|where\s*is|nearest|nearby)\b/.test(c)) {
-    const query = c.replace(/\b(find|search|look\s*for|where\s*is|nearest|nearby)\b/gi, '').trim() || 'nearby place'
+  // Show location - expanded patterns
+  if (
+    /\b(show|display|where)\b.*\b(current|my)\b.*\b(location|position|place)\b/i.test(c) ||
+    /\b(current|my)\b.*\b(location|position|place)\b/i.test(c) ||
+    /\bwhere\s*(am|is)\s*i\b/i.test(c) ||
+    /\bshow\s*(me\s*)?(location|position|place)\b/i.test(c) ||
+    /\b(current|my)\s*(location|position)\b/i.test(c) ||
+    /\blocation\b/i.test(c)
+  ) {
+    return { intent: 'show_location', query: null, response: "Here's your current location", confidence: 0.8 }
+  }
+
+  // Find place
+  if (/\b(find|search|look\s*for|where\s*is|nearest|nearby|show\s*me)\b/i.test(c) && !/\b(location|position|place|where\s*am\s*i)\b/i.test(c)) {
+    const query = c.replace(/\b(find|search|look\s*for|where\s*is|nearest|nearby|show\s*me)\b/gi, '').trim() || 'nearby place'
     return { intent: 'find_place', query, response: `Searching for ${query}`, confidence: 0.5 }
   }
-  if (/\b(show|my)\b.*\b(location|where|position)\b/i.test(c) || /\bwhere\s*am\s*i\b/i.test(c) || /\blocation\b/i.test(c)) {
-    return { intent: 'show_location', query: null, response: "Here's your current location", confidence: 0.6 }
-  }
+
+  // Drive mode on
   if (/\bdrive\s*mode\s*on\b/i.test(c) || /\bactivate\b/i.test(c) || /\bstart\s*driv/i.test(c)) {
     return { intent: 'drive_mode_on', query: null, response: 'Drive mode activated', confidence: 0.7 }
   }
+
+  // Drive mode off
   if (/\bdrive\s*mode\s*off\b/i.test(c) || /\bdeactivate\b/i.test(c) || /\bstop\s*driv/i.test(c)) {
     return { intent: 'drive_mode_off', query: null, response: 'Drive mode deactivated', confidence: 0.7 }
   }
+
+  // Emergency
   if (/\b(help|sos|emergency|ambulance|call\s*for\s*help)\b/i.test(c)) {
     return { intent: 'call_help', query: null, response: 'Calling for help now', confidence: 0.7 }
   }
+
+  // Navigate to
   if (/\b(navigate|direction|take\s*me|route)\b/i.test(c)) {
     const query = c.replace(/\b(navigate\s*to|directions?\s*to|take\s*me\s*to|route\s*to)\b/gi, '').trim() || null
     return { intent: 'navigate_to', query, response: `Navigating to ${query || 'destination'}`, confidence: 0.5 }
   }
+
   return { intent: 'unknown', query: null, response: "Sorry, I didn't understand that. Try again.", confidence: 0.1 }
+}
+
+// ─── Helper Functions ─────────────────────────────────────────────────────────
+
+function getStatusColor(status) {
+  if (status === STATUS.COMMAND) return '#ef4444' // Red - matches top bar
+  if (status === STATUS.ERROR) return '#f59e0b' // Amber for errors
+  return '#06b6d4' // Cyan - matches your theme
+}
+
+function getStatusLabel(status, permDenied) {
+  if (permDenied) return 'NO MIC'
+  if (status === STATUS.ERROR) return 'ERROR'
+  if (status === STATUS.COMMAND) return 'ALITA!'
+  return 'LISTENING'
+}
+
+// ─── Robot Face Components ────────────────────────────────────────────────────
+
+function ListeningFace() {
+  return (
+    <svg viewBox="0 0 72 72" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}>
+      {/* Left eye - cyan glow */}
+      <rect x="16" y="22" width="14" height="10" rx="3" fill="#06b6d4" opacity="0.9" style={{ filter: 'drop-shadow(0 0 6px #06b6d4)' }}>
+        <animate attributeName="height" values="10;2;10" dur="3s" repeatCount="indefinite" begin="0s" />
+      </rect>
+      {/* Right eye - cyan glow */}
+      <rect x="42" y="22" width="14" height="10" rx="3" fill="#06b6d4" opacity="0.9" style={{ filter: 'drop-shadow(0 0 6px #06b6d4)' }}>
+        <animate attributeName="height" values="10;2;10" dur="3s" repeatCount="indefinite" begin="0.5s" />
+      </rect>
+      {/* Animated mouth — equaliser bars showing it's listening - cyan theme */}
+      <rect x="18" y="46" width="4" height="8" rx="2" fill="#06b6d4" opacity="0.8">
+        <animate attributeName="height" values="4;10;4;8;4" dur="0.6s" repeatCount="indefinite" />
+        <animate attributeName="y" values="50;44;50;46;50" dur="0.6s" repeatCount="indefinite" />
+      </rect>
+      <rect x="25" y="44" width="4" height="10" rx="2" fill="#06b6d4" opacity="0.8">
+        <animate attributeName="height" values="8;4;12;6;8" dur="0.5s" repeatCount="indefinite" />
+        <animate attributeName="y" values="46;50;42;48;46" dur="0.5s" repeatCount="indefinite" />
+      </rect>
+      <rect x="32" y="42" width="4" height="12" rx="2" fill="#06b6d4" opacity="0.9">
+        <animate attributeName="height" values="12;6;14;8;12" dur="0.4s" repeatCount="indefinite" />
+        <animate attributeName="y" values="42;48;40;46;42" dur="0.4s" repeatCount="indefinite" />
+      </rect>
+      <rect x="39" y="44" width="4" height="10" rx="2" fill="#06b6d4" opacity="0.8">
+        <animate attributeName="height" values="6;12;4;10;6" dur="0.55s" repeatCount="indefinite" />
+        <animate attributeName="y" values="48;42;50;44;48" dur="0.55s" repeatCount="indefinite" />
+      </rect>
+      <rect x="46" y="47" width="4" height="7" rx="2" fill="#06b6d4" opacity="0.8">
+        <animate attributeName="height" values="7;3;9;5;7" dur="0.65s" repeatCount="indefinite" />
+        <animate attributeName="y" values="47;51;45;49;47" dur="0.65s" repeatCount="indefinite" />
+      </rect>
+    </svg>
+  )
+}
+
+function ExcitedFace() {
+  return (
+    <svg viewBox="0 0 72 72" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}>
+      {/* Wide excited eyes - red theme */}
+      <ellipse cx="23" cy="27" rx="9" ry="10" fill="#ef4444" style={{ filter: 'drop-shadow(0 0 10px #ef4444)' }} />
+      <ellipse cx="49" cy="27" rx="9" ry="10" fill="#ef4444" style={{ filter: 'drop-shadow(0 0 10px #ef4444)' }} />
+      {/* Pupils */}
+      <circle cx="23" cy="27" r="4" fill="#0a0a0a" />
+      <circle cx="49" cy="27" r="4" fill="#0a0a0a" />
+      {/* Shine dots */}
+      <circle cx="26" cy="24" r="2" fill="white" opacity="0.9" />
+      <circle cx="52" cy="24" r="2" fill="white" opacity="0.9" />
+      {/* Big smile arc - red glow */}
+      <path d="M 18 50 Q 36 64 54 50" stroke="#ef4444" strokeWidth="3" fill="none" strokeLinecap="round" style={{ filter: 'drop-shadow(0 0 8px #ef4444)' }} />
+    </svg>
+  )
+}
+
+function ErrorFace() {
+  return (
+    <svg viewBox="0 0 72 72" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}>
+      {/* X left eye - amber for error */}
+      <line x1="14" y1="18" x2="26" y2="30" stroke="#f59e0b" strokeWidth="3" strokeLinecap="round" style={{ filter: 'drop-shadow(0 0 4px #f59e0b)' }} />
+      <line x1="26" y1="18" x2="14" y2="30" stroke="#f59e0b" strokeWidth="3" strokeLinecap="round" style={{ filter: 'drop-shadow(0 0 4px #f59e0b)' }} />
+      {/* X right eye */}
+      <line x1="46" y1="18" x2="58" y2="30" stroke="#f59e0b" strokeWidth="3" strokeLinecap="round" style={{ filter: 'drop-shadow(0 0 4px #f59e0b)' }} />
+      <line x1="58" y1="18" x2="46" y2="30" stroke="#f59e0b" strokeWidth="3" strokeLinecap="round" style={{ filter: 'drop-shadow(0 0 4px #f59e0b)' }} />
+      {/* Sad mouth */}
+      <path d="M 20 54 Q 36 46 52 54" stroke="#f59e0b" strokeWidth="3" fill="none" strokeLinecap="round" style={{ filter: 'drop-shadow(0 0 4px #f59e0b)' }} />
+    </svg>
+  )
+}
+
+function RobotFace({ status, permDenied }) {
+  if (permDenied) return <ErrorFace />
+  if (status === STATUS.ERROR) return <ErrorFace />
+  if (status === STATUS.COMMAND) return <ExcitedFace />
+  return <ListeningFace />
+}
+
+function AlitaRobot({ status, permDenied, dragging }) {
+  const statusColor = getStatusColor(status)
+  
+  return (
+    <div style={{ position: 'relative', width: 80, height: 80 }}>
+      {/* Outer glow ring - matches your theme */}
+      <div
+        style={{
+          position: 'absolute',
+          inset: -12,
+          borderRadius: '50%',
+          background: `radial-gradient(circle, ${statusColor}40 0%, ${statusColor}20 40%, transparent 70%)`,
+          animation: status === STATUS.IDLE ? 'robot-glow 2s ease infinite' : 'robot-glow-fast 0.6s ease infinite',
+          filter: 'blur(8px)',
+        }}
+      />
+      
+      {/* Secondary glow ring */}
+      <div
+        style={{
+          position: 'absolute',
+          inset: -6,
+          borderRadius: '50%',
+          background: `radial-gradient(circle, ${statusColor}60 0%, transparent 60%)`,
+          animation: status === STATUS.IDLE ? 'robot-glow 2s ease infinite 0.5s' : 'robot-glow-fast 0.6s ease infinite 0.3s',
+        }}
+      />
+      
+      {/* Robot head — Dark theme matching your UI */}
+      <div
+        style={{
+          width: 80,
+          height: 80,
+          borderRadius: 20,
+          background: 'linear-gradient(145deg, #1a1a1a, #0f0f0f, #0a0a0a)',
+          border: `2px solid ${statusColor}`,
+          boxShadow: `
+            0 12px 40px rgba(0,0,0,0.9),
+            0 0 30px ${statusColor}66,
+            0 0 60px ${statusColor}33,
+            inset 0 2px 0 rgba(255,255,255,0.05),
+            inset 0 -3px 8px rgba(0,0,0,0.7)
+          `,
+          position: 'relative',
+          overflow: 'hidden',
+          transition: 'all 0.3s ease',
+          transform: dragging ? 'scale(1.05)' : 'scale(1)',
+        }}
+      >
+        {/* Holographic shine effect */}
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background: `linear-gradient(135deg, transparent 0%, ${statusColor}15 30%, transparent 50%, ${statusColor}20 70%, transparent 100%)`,
+            animation: 'hologram-sweep 3s ease infinite',
+            pointerEvents: 'none',
+            zIndex: 3,
+          }}
+        />
+        
+        {/* Screen scanline effect */}
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background: 'repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(255,255,255,0.02) 2px, rgba(255,255,255,0.02) 4px)',
+            pointerEvents: 'none',
+            zIndex: 2,
+          }}
+        />
+        
+        {/* Corner accents - cyberpunk style */}
+        <div style={{ position: 'absolute', top: 4, left: 4, width: 12, height: 2, background: statusColor, opacity: 0.7, borderRadius: 1 }} />
+        <div style={{ position: 'absolute', top: 4, left: 4, width: 2, height: 12, background: statusColor, opacity: 0.7, borderRadius: 1 }} />
+        <div style={{ position: 'absolute', top: 4, right: 4, width: 12, height: 2, background: statusColor, opacity: 0.7, borderRadius: 1 }} />
+        <div style={{ position: 'absolute', top: 4, right: 4, width: 2, height: 12, background: statusColor, opacity: 0.7, borderRadius: 1 }} />
+        
+        {/* Face expression */}
+        <RobotFace status={status} permDenied={permDenied} />
+        
+        {/* Enhanced antenna with glow */}
+        <div
+          style={{
+            position: 'absolute',
+            top: -12,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            width: 4,
+            height: 12,
+            background: `linear-gradient(180deg, ${statusColor}, ${statusColor}88)`,
+            borderRadius: 2,
+            boxShadow: `0 0 10px ${statusColor}, 0 0 20px ${statusColor}66`,
+          }}
+        >
+          <div
+            style={{
+              width: 9,
+              height: 9,
+              borderRadius: '50%',
+              background: `radial-gradient(circle, ${statusColor}, ${statusColor}cc)`,
+              boxShadow: `0 0 12px ${statusColor}, 0 0 24px ${statusColor}88, inset 0 0 4px rgba(255,255,255,0.5)`,
+              position: 'absolute',
+              top: -6,
+              left: -2.5,
+              animation: 'antenna-pulse 1.5s ease infinite',
+              border: `1px solid ${statusColor}`,
+            }}
+          />
+        </div>
+      </div>
+      
+      {/* Status label below robot - enhanced */}
+      <div
+        style={{
+          position: 'absolute',
+          bottom: -24,
+          left: '50%',
+          transform: 'translateX(-50%)',
+          whiteSpace: 'nowrap',
+          fontSize: 10,
+          fontFamily: "'Orbitron',sans-serif",
+          fontWeight: 600,
+          letterSpacing: '0.15em',
+          color: statusColor,
+          textShadow: `0 0 10px ${statusColor}, 0 0 20px ${statusColor}66`,
+          background: 'rgba(10,10,10,0.8)',
+          padding: '3px 10px',
+          borderRadius: 4,
+          border: `1px solid ${statusColor}55`,
+          boxShadow: `0 0 10px ${statusColor}33`,
+        }}
+      >
+        {getStatusLabel(status, permDenied)}
+      </div>
+    </div>
+  )
 }
 
 // ─── WaveformBars ─────────────────────────────────────────────────────────────
@@ -254,8 +505,66 @@ const WaveformBars = memo(function WaveformBars({ color, active }) {
 // ─── VoiceWidget ──────────────────────────────────────────────────────────────
 
 const VoiceWidget = memo(function VoiceWidget({ status, lastPhrase, liveText, supported, permDenied }) {
-  const color   = WAVEFORM_COLORS[status] ?? WAVEFORM_COLORS[STATUS.IDLE]
-  const hasLive = Boolean(liveText)
+  const [pos, setPos] = useState({ 
+    x: 24, // Bottom left instead of right
+    y: typeof window !== 'undefined' ? window.innerHeight - 120 : 0 
+  })
+  const [dragging, setDragging] = useState(false)
+  const dragOffset = useRef({ x: 0, y: 0 })
+
+  const onMouseDown = useCallback((e) => {
+    setDragging(true)
+    dragOffset.current = {
+      x: e.clientX - pos.x,
+      y: e.clientY - pos.y,
+    }
+    e.preventDefault()
+  }, [pos])
+
+  const onTouchStart = useCallback((e) => {
+    const touch = e.touches[0]
+    setDragging(true)
+    dragOffset.current = {
+      x: touch.clientX - pos.x,
+      y: touch.clientY - pos.y,
+    }
+    e.preventDefault()
+  }, [pos])
+
+  const onMouseMove = useCallback((e) => {
+    if (!dragging) return
+    setPos({
+      x: Math.max(0, Math.min(window.innerWidth - 80, e.clientX - dragOffset.current.x)),
+      y: Math.max(0, Math.min(window.innerHeight - 80, e.clientY - dragOffset.current.y)),
+    })
+  }, [dragging])
+
+  const onTouchMove = useCallback((e) => {
+    if (!dragging) return
+    const touch = e.touches[0]
+    setPos({
+      x: Math.max(0, Math.min(window.innerWidth - 80, touch.clientX - dragOffset.current.x)),
+      y: Math.max(0, Math.min(window.innerHeight - 80, touch.clientY - dragOffset.current.y)),
+    })
+    e.preventDefault()
+  }, [dragging])
+
+  const onMouseUp = useCallback(() => setDragging(false), [])
+
+  useEffect(() => {
+    if (dragging) {
+      window.addEventListener('mousemove', onMouseMove)
+      window.addEventListener('mouseup', onMouseUp)
+      window.addEventListener('touchmove', onTouchMove, { passive: false })
+      window.addEventListener('touchend', onMouseUp)
+      return () => {
+        window.removeEventListener('mousemove', onMouseMove)
+        window.removeEventListener('mouseup', onMouseUp)
+        window.removeEventListener('touchmove', onTouchMove)
+        window.removeEventListener('touchend', onMouseUp)
+      }
+    }
+  }, [dragging, onMouseMove, onMouseUp, onTouchMove])
 
   if (!supported) {
     return (
@@ -281,102 +590,97 @@ const VoiceWidget = memo(function VoiceWidget({ status, lastPhrase, liveText, su
   return (
     <>
       <style>{`
-        @keyframes vc-bar {
-          from { height: 3px; }
-          to   { height: 18px; }
+        @keyframes robot-glow {
+          0%, 100% { opacity: 0.6; transform: scale(1); }
+          50% { opacity: 1; transform: scale(1.15); }
         }
-        @keyframes vc-fade-phrase {
-          0%  { opacity: 1; transform: translateY(0); }
-          70% { opacity: 1; transform: translateY(0); }
-          100%{ opacity: 0; transform: translateY(-8px); }
+        @keyframes robot-glow-fast {
+          0%, 100% { opacity: 0.8; transform: scale(1); }
+          50% { opacity: 1; transform: scale(1.2); }
         }
-        .vc-phrase-toast { animation: vc-fade-phrase 2.8s ease forwards; }
-        .vc-live-text {
-          overflow: hidden;
-          white-space: nowrap;
-          text-overflow: ellipsis;
-          max-width: 200px;
-          transition: max-width 0.3s ease, opacity 0.2s ease;
+        @keyframes antenna-pulse {
+          0%, 100% { opacity: 1; transform: scale(1); }
+          50% { opacity: 0.5; transform: scale(0.8); }
+        }
+        @keyframes phrase-fade {
+          0% { opacity: 1; transform: translateX(-50%) translateY(0); }
+          70% { opacity: 1; transform: translateX(-50%) translateY(0); }
+          100% { opacity: 0; transform: translateX(-50%) translateY(-12px); }
+        }
+        @keyframes hologram-sweep {
+          0% { transform: translateX(-100%) skewX(-20deg); }
+          100% { transform: translateX(200%) skewX(-20deg); }
         }
       `}</style>
 
-      <div id="voice-waveform-widget" aria-live="polite" style={{
-        position: 'fixed', bottom: 20, right: 20, zIndex: 9998,
-        display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6,
-        pointerEvents: 'none', userSelect: 'none',
-      }}>
-
-        {/* Permission denied hint */}
-        {permDenied && (
-          <div style={{
-            padding: '5px 12px', borderRadius: 8,
-            background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)',
-            color: '#fca5a5', fontSize: 11, fontFamily: "'Inter', sans-serif",
-            letterSpacing: '0.04em',
-          }}>
-            Mic blocked — allow in browser settings
-          </div>
-        )}
-
-        {/* Command confirmed toast */}
+      <div
+        id="voice-robot-widget"
+        aria-live="polite"
+        style={{
+          position: 'fixed',
+          left: pos.x,
+          top: pos.y,
+          zIndex: 9999,
+          cursor: dragging ? 'grabbing' : 'grab',
+          userSelect: 'none',
+          touchAction: 'none',
+        }}
+        onMouseDown={onMouseDown}
+        onTouchStart={onTouchStart}
+      >
+        {/* Last phrase toast above robot - matches your red/cyan theme */}
         {lastPhrase && (
-          <div key={lastPhrase} className="vc-phrase-toast" style={{
-            padding: '5px 12px', borderRadius: 8,
-            background: 'rgba(0,0,0,0.7)', border: `1px solid ${color}44`,
-            backdropFilter: 'blur(10px)', WebkitBackdropFilter: 'blur(10px)',
-            color, fontSize: 11, fontFamily: "'Inter', sans-serif",
-            letterSpacing: '0.03em', maxWidth: 260,
-            textAlign: 'right', lineHeight: 1.4,
-          }}>
+          <div
+            key={lastPhrase}
+            style={{
+              position: 'absolute',
+              bottom: 100,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              whiteSpace: 'nowrap',
+              maxWidth: 240,
+              padding: '6px 14px',
+              borderRadius: 10,
+              background: 'rgba(10,10,10,0.85)',
+              backdropFilter: 'blur(12px)',
+              border: `1px solid ${getStatusColor(status)}66`,
+              color: getStatusColor(status),
+              fontSize: 11,
+              fontFamily: "'Inter',sans-serif",
+              fontWeight: 500,
+              letterSpacing: '0.02em',
+              animation: 'phrase-fade 2.8s ease forwards',
+              zIndex: 1,
+              boxShadow: `0 4px 16px rgba(0,0,0,0.6), 0 0 20px ${getStatusColor(status)}33`,
+            }}
+          >
             {lastPhrase}
           </div>
         )}
 
-        {/* Pill: dot + bars + [live text] + label */}
-        <div style={{
-          display: 'flex', alignItems: 'center', gap: 8,
-          padding: '6px 12px', borderRadius: 999,
-          background: 'rgba(10,10,10,0.84)', border: `1px solid ${color}55`,
-          backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)',
-          boxShadow: `0 0 14px ${color}22`,
-          transition: 'border-color 0.35s ease, box-shadow 0.35s ease',
-        }}>
-          {/* Status dot */}
-          <div style={{
-            width: 7, height: 7, borderRadius: '50%', flexShrink: 0,
-            background: color, boxShadow: `0 0 5px ${color}`,
-            transition: 'background 0.35s ease, box-shadow 0.35s ease',
-          }} />
-
-          <WaveformBars color={color} active={status !== STATUS.ERROR} />
-
-          {/* Live transcript — appears while speaking */}
-          {hasLive && (
-            <span className="vc-live-text" style={{
-              fontSize: 11, color: 'rgba(255,255,255,0.55)',
-              fontFamily: "'Inter', sans-serif",
+        {/* Live transcript - enhanced styling */}
+        {liveText && (
+          <div
+            style={{
+              position: 'absolute',
+              bottom: 95,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              fontSize: 10,
+              color: 'rgba(6,182,212,0.6)',
               fontStyle: 'italic',
-              letterSpacing: '0.01em',
-            }}>
-              {liveText}
-            </span>
-          )}
+              whiteSpace: 'nowrap',
+              maxWidth: 200,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              textShadow: '0 0 8px rgba(6,182,212,0.4)',
+            }}
+          >
+            {liveText}
+          </div>
+        )}
 
-          {/* Status label */}
-          {!hasLive && (
-            <span style={{
-              fontSize: 10, fontFamily: "'Orbitron', sans-serif",
-              letterSpacing: '0.12em', color,
-              transition: 'color 0.35s ease',
-              textTransform: 'uppercase',
-            }}>
-              {status === STATUS.ERROR
-                ? (permDenied ? 'NO PERM' : 'MIC ERR')
-                : status === STATUS.COMMAND ? 'DETECTED'
-                : 'LISTENING'}
-            </span>
-          )}
-        </div>
+        <AlitaRobot status={status} permDenied={permDenied} dragging={dragging} />
       </div>
     </>
   )
@@ -432,38 +736,58 @@ export default function useVoiceCommands({
 
   // ── Route parsed intent to the correct handler ─────────────────────────────
   const routeIntent = useCallback((intent) => {
+    console.log('[Alita Voice] Routing intent:', intent)
     if (!intent) return
     switch (intent.intent) {
       case 'find_place':
-        if (intent.query) cbRef.current.onMapSearch?.(intent.query)
+        console.log('[Alita Voice] Calling onMapSearch with:', intent.query)
+        if (intent.query) {
+          speak(`Searching for ${intent.query}`)
+          cbRef.current.onMapSearch?.(intent.query)
+        }
         break
       case 'show_location':
+        console.log('[Alita Voice] Calling onShowLocation')
+        speak('Showing your current location')
         cbRef.current.onShowLocation?.()
         break
       case 'drive_mode_on':
+        console.log('[Alita Voice] Calling onActivate')
+        speak('Turning on drive mode for you')
         cbRef.current.onActivate?.()
         break
       case 'drive_mode_off':
+        console.log('[Alita Voice] Calling onDeactivate')
+        speak('Turning off drive mode')
         cbRef.current.onDeactivate?.()
         break
       case 'call_help':
+        console.log('[Alita Voice] Calling onEmergency')
+        speak('Activating emergency response')
         cbRef.current.onEmergency?.()
         break
       case 'navigate_to':
-        if (intent.query) cbRef.current.onNavigateTo?.(intent.query)
-        else cbRef.current.onMapSearch?.(intent.query || 'destination')
+        console.log('[Alita Voice] Calling onNavigateTo with:', intent.query)
+        if (intent.query) {
+          speak(`Navigating to ${intent.query}`)
+          cbRef.current.onNavigateTo?.(intent.query)
+        } else {
+          cbRef.current.onMapSearch?.(intent.query || 'destination')
+        }
         break
       case 'weather':
         // Not yet implemented — just speak the response
+        console.log('[Alita Voice] Weather intent (not implemented)')
         break
       case 'unknown':
       default:
+        console.log('[Alita Voice] Unknown intent, calling onGenericCommand')
         cbRef.current.onGenericCommand?.(intent.query || '')
         break
     }
   }, [])
 
-  // ── Process command: Gemini API → fallback ─────────────────────────────────
+  // ── Process command: Local first → Groq fallback ──────────────────────────────
   const processCommand = useCallback(async (command) => {
     if (processingRef.current) return
     processingRef.current = true
@@ -471,9 +795,21 @@ export default function useVoiceCommands({
     console.info('[Alita Voice] Processing command:', command)
     setStatus(STATUS.COMMAND)
 
-    let intent
+    // Try local fallback FIRST for instant response
+    let intent = localFallback(command)
+    
+    // If local fallback found a match, use it immediately (instant response)
+    if (intent.confidence >= 0.6) {
+      console.info('[Alita Voice] Local intent (instant):', intent)
+      routeIntent(intent) // Execute command first (this calls speak() internally)
+      flashCommand(`✓ ${command}`)
+      processingRef.current = false
+      setTimeout(() => setStatus(STATUS.IDLE), 1500)
+      return
+    }
+
+    // Only use Groq API for complex/unknown commands
     try {
-      // 3-second timeout on Groq API
       const controller = new AbortController()
       const timeoutId = setTimeout(() => controller.abort(), 3000)
       intent = await callGroq(command, controller.signal)
@@ -485,8 +821,7 @@ export default function useVoiceCommands({
       console.info('[Alita Voice] Fallback intent:', intent)
     }
 
-    routeIntent(intent)
-    speak(intent.response)
+    routeIntent(intent) // Execute command (this calls speak() internally)
     flashCommand(`✓ ${command}`)
 
     processingRef.current = false
@@ -567,11 +902,14 @@ export default function useVoiceCommands({
           // ── FINAL: extract command after "alita" → Gemini → route ──────
           if (isFinal && alitaDetected) {
             const command = extractAfterAlita(bestTranscript)
+            console.log('[Alita Voice] Wake word detected! Full transcript:', bestTranscript)
+            console.log('[Alita Voice] Extracted command:', command)
 
             if (command) {
               processCommand(command)
             } else {
               // Just "Alita" with no command — acknowledge
+              console.log('[Alita Voice] No command after wake word')
               speak("Yes? I'm listening.")
               flashCommand('✓ Alita')
             }

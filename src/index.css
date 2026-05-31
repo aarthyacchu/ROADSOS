@@ -120,3 +120,48 @@ html, body, #root {
   pointer-events: none;
   z-index: 2;
 }
+
+/* Purple theme animations */
+@keyframes pulse-dot {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.8);
+  }
+}
+
+@keyframes alert-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Override Leaflet controls to match purple theme */
+.leaflet-control-zoom a {
+  background: rgba(15,10,30,0.92) !important;
+  color: #94a3b8 !important;
+  border-color: rgba(139,92,246,0.3) !important;
+}
+
+.leaflet-control-zoom a:hover {
+  background: rgba(139,92,246,0.15) !important;
+  color: #a78bfa !important;
+}
+
+.leaflet-container {
+  background: #0a0a0a !important;
+}

@@ -1,263 +1,304 @@
-const COUNTDOWN_MS = 3000
-const MIN_PERSON_CONF = 0.5
+/**
+ * AccidentResponse.js
+ * 
+ * Accident detection and emergency response system with injury assessment
+ * and hospital dispatch for Bengaluru region.
+ */
 
+import * as cocoSsd from '@tensorflow-models/coco-ssd'
+import '@tensorflow/tfjs-backend-webgl'
+
+// ─── Hospital Database (Bengaluru) ────────────────────────────────────────────
+const HOSPITAL_DATABASE = {
+  // Category 1 — Minor injuries, wounds, fainting
+  minor: [
+    {
+      name: 'Manipal Northside Hospital',
+      address: 'Malleshwaram, Bengaluru',
+      lat: 13.0035,
+      lon: 77.5710,
+      phone: '+91-80-43489999',
+      type: 'General Hospital',
+      category: 'minor',
+      distance: null,
+    },
+    {
+      name: 'Columbia Asia Hospital',
+      address: 'Hebbal, Bengaluru',
+      lat: 13.0358,
+      lon: 77.5970,
+      phone: '+91-80-61226000',
+      type: 'Multi-specialty Hospital',
+      category: 'minor',
+      distance: null,
+    },
+    {
+      name: 'Sakra World Hospital',
+      address: 'Devarabeesanahalli, Bengaluru',
+      lat: 12.9698,
+      lon: 77.6978,
+      phone: '+91-80-49694969',
+      type: 'General Hospital',
+      category: 'minor',
+      distance: null,
+    },
+  ],
+
+  // Category 2 — Moderate injuries, fractures, unconscious
+  moderate: [
+    {
+      name: 'St. John\'s Medical College Hospital',
+      address: 'Sarjapur Road, Bengaluru',
+      lat: 12.9352,
+      lon: 77.6245,
+      phone: '+91-80-22065000',
+      type: 'Emergency Hospital',
+      category: 'moderate',
+      distance: null,
+    },
+    {
+      name: 'Bowring & Lady Curzon Hospital',
+      address: 'Shivajinagar, Bengaluru',
+      lat: 12.9789,
+      lon: 77.6011,
+      phone: '+91-80-25548560',
+      type: 'Emergency Hospital',
+      category: 'moderate',
+      distance: null,
+    },
+    {
+      name: 'Narayana Health City',
+      address: 'Bommasandra, Bengaluru',
+      lat: 12.8395,
+      lon: 77.6719,
+      phone: '+91-80-71222222',
+      type: 'Multi-specialty Hospital',
+      category: 'moderate',
+      distance: null,
+    },
+  ],
+
+  // Category 3 — Critical, severe trauma, bleeding, life-threatening
+  critical: [
+    {
+      name: 'Manipal Hospital (Trauma Centre)',
+      address: 'HAL Airport Road, Bengaluru',
+      lat: 12.9591,
+      lon: 77.6487,
+      phone: '+91-80-25023344',
+      type: 'Trauma Centre',
+      category: 'critical',
+      distance: null,
+    },
+    {
+      name: 'Victoria Hospital Trauma Centre',
+      address: 'Fort Road, Bengaluru',
+      lat: 12.9634,
+      lon: 77.5755,
+      phone: '+91-80-26701150',
+      type: 'Trauma Centre',
+      category: 'critical',
+      distance: null,
+    },
+    {
+      name: 'NIMHANS Trauma Centre',
+      address: 'Hosur Road, Bengaluru',
+      lat: 12.9403,
+      lon: 77.5957,
+      phone: '+91-80-46110007',
+      type: 'Trauma Centre',
+      category: 'critical',
+      distance: null,
+    },
+  ],
+}
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+const MIN_PERSON_CONF = 0.5
+const ALERT_COOLDOWN_MS = 15000
+
+// Injury severity levels
+const SEVERITY = {
+  NONE: 'none',
+  MINOR: 'minor',
+  FAINTED: 'fainted',
+  MODERATE: 'moderate',
+  CRITICAL: 'critical',
+}
+
+// ─── Module State ─────────────────────────────────────────────────────────────
 let model = null
-let modelPromise = null
-let countdownTimer = null
+let modelLoading = false
+let lastAlertTime = 0
 let currentIncident = null
 let onIncidentRef = null
-let getGPSRef = null
 
-const DEMO_HOSPITALS = [
-  {
-    name: 'City General Hospital',
-    address: '123 Medical Center Dr',
-    distance: 2.5,
-    travelTime: '5 mins',
-    lat: 37.7749,
-    lon: -122.4194,
-    phone: '+1-555-0101',
-    type: 'emergency hospital',
-  },
-  {
-    name: 'Trauma Center Downtown',
-    address: '456 Emergency Ave',
-    distance: 3.2,
-    travelTime: '7 mins',
-    lat: 37.7751,
-    lon: -122.4189,
-    phone: '+1-555-0102',
-    type: 'trauma center',
-  },
-  {
-    name: 'Riverside Medical Clinic',
-    address: '789 Health St',
-    distance: 1.8,
-    travelTime: '4 mins',
-    lat: 37.7748,
-    lon: -122.4199,
-    phone: '+1-555-0103',
-    type: 'hospital',
-  },
-]
-
+// ─── Load COCO-SSD Model ──────────────────────────────────────────────────────
 async function ensureModel() {
   if (model) return model
-  if (modelPromise) return modelPromise
+  if (modelLoading) {
+    await new Promise(r => setTimeout(r, 100))
+    return ensureModel()
+  }
 
-  modelPromise = (async () => {
-    if (!window.cocoSsd) throw new Error('window.cocoSsd missing')
-    console.info('[AccidentResponse] Loading COCO-SSD...')
-    model = await window.cocoSsd.load({ base: 'lite_mobilenet_v2' })
-    console.info('[AccidentResponse] COCO-SSD ready')
-    return model
-  })()
-
-  return modelPromise
+  modelLoading = true
+  console.info('[AccidentResponse] Loading COCO-SSD model...')
+  model = await cocoSsd.load()
+  console.info('[AccidentResponse] Model loaded ✓')
+  modelLoading = false
+  return model
 }
 
-function analyzeFrame(canvas) {
-  return new Promise(async (resolve) => {
-    try {
-      const m = await ensureModel()
-      const predictions = await m.detect(canvas)
-
-      const persons = predictions.filter((p) => p.class === 'person' && p.score >= MIN_PERSON_CONF)
-
-      if (persons.length === 0) {
-        resolve({ severity: 'unknown', details: 'No person detected in frame' })
-        return
-      }
-
-      const person = persons[0]
-      const [x, y, width, height] = person.bbox
-      const ratio = width / height
-
-      let severity
-      if (ratio > 1.5) {
-        severity = 'critical'
-      } else {
-        severity = 'moderate'
-      }
-
-      resolve({
-        severity,
-        details: `Person detected: ${(person.score * 100).toFixed(0)}%, posture ratio: ${ratio.toFixed(2)}`,
-        confidence: person.score,
-        ratio,
-      })
-    } catch (e) {
-      console.error('[AccidentResponse] Frame analysis error:', e)
-      resolve({ severity: 'unknown', details: 'Frame analysis failed' })
-    }
-  })
+// ─── Haversine Distance ───────────────────────────────────────────────────────
+function haversine(lat1, lon1, lat2, lon2) {
+  const R = 6371
+  const dLat = (lat2 - lat1) * Math.PI / 180
+  const dLon = (lon2 - lon1) * Math.PI / 180
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
 }
 
+// ─── Capture Frame from Video ─────────────────────────────────────────────────
 function captureFrame(videoEl) {
   const canvas = document.createElement('canvas')
-  canvas.width = videoEl.videoWidth
-  canvas.height = videoEl.videoHeight
-
+  canvas.width = videoEl.videoWidth || 640
+  canvas.height = videoEl.videoHeight || 480
   const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('Cannot get 2D context')
-
   ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height)
   return canvas
 }
 
-async function findNearbyHospitals(lat, lon, severity) {
-  const isGoogle = window.google && window.google.maps && window.google.maps.places
-  if (!isGoogle) {
-    console.warn('[AccidentResponse] Google Places API unavailable, using demo data')
-    return DEMO_HOSPITALS.sort((a, b) => a.distance - b.distance)
-  }
-
+// ─── Analyze Frame for Injury Assessment ──────────────────────────────────────
+async function analyzeFrame(canvas) {
   try {
-    const service = new window.google.maps.places.PlacesService(document.createElement('div'))
-    const query = severity === 'critical' ? 'trauma center|emergency hospital' : 'hospital|clinic'
+    const m = await ensureModel()
+    const predictions = await m.detect(canvas)
+    const persons = predictions.filter(p => p.class === 'person' && p.score >= MIN_PERSON_CONF)
 
-    const request = {
-      location: new window.google.maps.LatLng(lat, lon),
-      radius: severity === 'critical' ? 10000 : 5000,
-      keyword: query,
-      type: 'hospital',
+    if (persons.length === 0) {
+      return {
+        severity: SEVERITY.NONE,
+        label: 'Driver Not Visible',
+        description: 'Cannot assess injury — driver not in frame',
+        hospitalCategory: 'moderate',
+        icon: '❓',
+        color: '#94a3b8',
+      }
     }
 
-    return new Promise((resolve) => {
-      service.nearbySearch(request, (results, status) => {
-        if (status !== window.google.maps.places.PlacesServiceStatus.OK || !results) {
-          console.warn('[AccidentResponse] Places API query failed, using demo data')
-          resolve(DEMO_HOSPITALS.sort((a, b) => a.distance - b.distance))
-          return
-        }
+    const person = persons[0]
+    const [x, y, width, height] = person.bbox
+    const ratio = width / height
+    const frameH = canvas.height
+    const bboxBottom = y + height
+    const verticalPosition = bboxBottom / frameH
 
-        const hospitals = results.slice(0, 5).map((place) => ({
-          name: place.name,
-          address: place.vicinity,
-          distance: 0,
-          travelTime: 'Calculating...',
-          lat: place.geometry.location.lat(),
-          lon: place.geometry.location.lng(),
-          phone: place.formatted_phone_number || 'N/A',
-          type: place.types?.[0] || 'hospital',
-        }))
+    // Decision logic based on posture
+    if (ratio > 1.8) {
+      return {
+        severity: SEVERITY.CRITICAL,
+        label: 'Critical Injury',
+        description: 'Person appears to be lying flat — possible severe trauma',
+        hospitalCategory: 'critical',
+        icon: '🆘',
+        color: '#dc2626',
+        ratio,
+        confidence: person.score,
+      }
+    }
 
-        resolve(hospitals)
-      })
-    })
+    if (ratio > 1.2) {
+      return {
+        severity: SEVERITY.MODERATE,
+        label: 'Moderate Injury',
+        description: 'Person appears slumped — possible fracture or unconscious',
+        hospitalCategory: 'moderate',
+        icon: '🚨',
+        color: '#ef4444',
+        ratio,
+        confidence: person.score,
+      }
+    }
+
+    if (verticalPosition > 0.85 && ratio > 0.8) {
+      return {
+        severity: SEVERITY.FAINTED,
+        label: 'Fainted / Collapsed',
+        description: 'Person may have fainted — needs immediate assessment',
+        hospitalCategory: 'minor',
+        icon: '😵',
+        color: '#f59e0b',
+        ratio,
+        confidence: person.score,
+      }
+    }
+
+    if (ratio < 0.6) {
+      return {
+        severity: SEVERITY.MINOR,
+        label: 'Minor Injury',
+        description: 'Person appears upright — possible minor wound or shock',
+        hospitalCategory: 'minor',
+        icon: '🩹',
+        color: '#22c55e',
+        ratio,
+        confidence: person.score,
+      }
+    }
+
+    return {
+      severity: SEVERITY.MODERATE,
+      label: 'Injury Detected',
+      description: 'Injury detected — sending for emergency assessment',
+      hospitalCategory: 'moderate',
+      icon: '⚠️',
+      color: '#f59e0b',
+      ratio,
+      confidence: person.score,
+    }
   } catch (e) {
-    console.error('[AccidentResponse] Places API error:', e)
-    return DEMO_HOSPITALS.sort((a, b) => a.distance - b.distance)
-  }
-}
-
-function displayMap(hospital, incident) {
-  const mapContainer = document.getElementById('map-container')
-  if (!mapContainer) {
-    console.warn('[AccidentResponse] No map-container element found')
-    return
-  }
-
-  mapContainer.style.display = 'block'
-
-  if (window.google && window.google.maps) {
-    const map = new window.google.maps.Map(mapContainer, {
-      zoom: 14,
-      center: { lat: hospital.lat, lon: hospital.lon },
-    })
-
-    new window.google.maps.Marker({
-      position: { lat: hospital.lat, lng: hospital.lon },
-      map,
-      title: hospital.name,
-    })
-  } else {
-    mapContainer.innerHTML = `
-      <div style="padding: 20px; background: #1e293b; color: #e2e8f0; border-radius: 8px; text-align: center;">
-        <h3>${hospital.name}</h3>
-        <p>${hospital.address}</p>
-        <p>Distance: ${hospital.distance} km</p>
-        <p>Travel time: ${hospital.travelTime}</p>
-      </div>
-    `
-  }
-}
-
-function showSOSAlert(hospital, incident) {
-  const alertPanel = document.getElementById('sos-alert-panel')
-  if (!alertPanel) {
-    console.warn('[AccidentResponse] No sos-alert-panel element found')
-    return
-  }
-
-  alertPanel.style.display = 'block'
-
-  const severityColor = incident.severity === 'critical' ? '#ef4444' : '#f59e0b'
-  const severityText = incident.severity === 'critical' ? 'CRITICAL' : 'MODERATE'
-
-  alertPanel.innerHTML = `
-    <div style="padding: 16px; background: #1e293b; border: 2px solid ${severityColor}; border-radius: 12px; color: #e2e8f0;">
-      <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 12px;">
-        <div style="background: ${severityColor}; color: white; padding: 4px 12px; border-radius: 6px; font-weight: bold; font-size: 12px;">
-          ${severityText}
-        </div>
-        <span style="font-size: 14px; color: #94a3b8;">${incident.details}</span>
-      </div>
-
-      <div style="margin-bottom: 12px; padding: 12px; background: #0f172a; border-radius: 8px;">
-        <h4 style="margin: 0 0 8px 0; color: #60a5fa;">${hospital.name}</h4>
-        <p style="margin: 4px 0; color: #cbd5e1; font-size: 14px;">${hospital.address}</p>
-        <div style="display: flex; gap: 16px; margin-top: 8px; color: #94a3b8; font-size: 13px;">
-          <span>📍 ${hospital.distance} km away</span>
-          <span>⏱️ ${hospital.travelTime}</span>
-        </div>
-      </div>
-
-      <div style="display: flex; gap: 8px;">
-        <a href="tel:${hospital.phone}" style="flex: 1; padding: 10px; background: #10b981; color: white; text-align: center; border-radius: 8px; text-decoration: none; font-weight: bold; border: none; cursor: pointer;">
-          📞 Call Hospital
-        </a>
-        <button id="sos-dismiss-btn" style="padding: 10px 16px; background: #475569; color: white; border-radius: 8px; border: none; cursor: pointer;">
-          Dismiss
-        </button>
-      </div>
-
-      <div style="margin-top: 12px; padding: 10px; background: #10b981; color: white; text-align: center; border-radius: 8px; font-size: 13px; font-weight: bold;">
-        ✓ SOS sent to emergency services
-      </div>
-    </div>
-  `
-
-  const dismissBtn = document.getElementById('sos-dismiss-btn')
-  if (dismissBtn) {
-    dismissBtn.onclick = () => {
-      alertPanel.style.display = 'none'
+    console.error('[AccidentResponse] Frame analysis error:', e)
+    return {
+      severity: SEVERITY.MODERATE,
+      label: 'Assessment Failed',
+      description: 'Could not assess injury — dispatching moderate response',
+      hospitalCategory: 'moderate',
+      icon: '⚠️',
+      color: '#f59e0b',
     }
   }
 }
 
-function cancelCountdown() {
-  if (countdownTimer) {
-    clearTimeout(countdownTimer)
-    countdownTimer = null
-  }
+// ─── Find Nearby Hospitals ────────────────────────────────────────────────────
+async function findNearbyHospitals(lat, lon, hospitalCategory) {
+  const pool = HOSPITAL_DATABASE[hospitalCategory] || HOSPITAL_DATABASE.moderate
+  return pool
+    .map(h => ({
+      ...h,
+      distance: haversine(lat, lon, h.lat, h.lon),
+      travelTime: `~${Math.round(haversine(lat, lon, h.lat, h.lon) / 0.4)} min`,
+    }))
+    .sort((a, b) => a.distance - b.distance)
 }
 
+// ─── Process Incident ─────────────────────────────────────────────────────────
 async function processIncident(frontVideoEl, gpsCoords) {
-  if (!frontVideoEl) {
-    console.error('[AccidentResponse] No video element provided')
-    return
-  }
+  if (!frontVideoEl) return
 
   try {
-    console.info('[AccidentResponse] Capturing frame...')
     const canvas = captureFrame(frontVideoEl)
-
-    console.info('[AccidentResponse] Analyzing frame...')
     const analysis = await analyzeFrame(canvas)
 
-    console.info('[AccidentResponse] Finding nearby hospitals...')
-    const hospitals = await findNearbyHospitals(gpsCoords.lat, gpsCoords.lon, analysis.severity)
+    // Use real GPS if available, fallback to Bengaluru centre
+    const location = gpsCoords?.lat ? gpsCoords : { lat: 12.9716, lon: 77.5946 }
+
+    const hospitals = await findNearbyHospitals(
+      location.lat,
+      location.lon,
+      analysis.hospitalCategory
+    )
 
     const hospital = hospitals[0]
     if (!hospital) throw new Error('No hospitals found')
@@ -265,90 +306,76 @@ async function processIncident(frontVideoEl, gpsCoords) {
     const incident = {
       timestamp: new Date().toISOString(),
       severity: analysis.severity,
-      details: analysis.details,
-      location: gpsCoords,
+      label: analysis.label,
+      description: analysis.description,
+      icon: analysis.icon,
+      color: analysis.color,
+      location,
       hospital,
+      allHospitals: hospitals.slice(0, 3),
       analysis,
     }
 
     currentIncident = incident
-
-    console.info('[AccidentResponse] Displaying SOS alert...', incident)
-    displayMap(hospital, incident)
-    showSOSAlert(hospital, incident)
-
     onIncidentRef?.(incident)
+    return incident
   } catch (e) {
     console.error('[AccidentResponse] Incident processing failed:', e)
-    currentIncident = {
+    const fallback = {
       timestamp: new Date().toISOString(),
-      severity: 'unknown',
-      details: 'Accident detected but assessment failed',
-      error: e.message,
+      severity: SEVERITY.MODERATE,
+      label: 'Accident Detected',
+      description: 'Emergency response activated',
+      icon: '🚨',
+      color: '#ef4444',
+      location: gpsCoords || { lat: 12.9716, lon: 77.5946 },
+      hospital: HOSPITAL_DATABASE.moderate[0],
+      allHospitals: HOSPITAL_DATABASE.moderate,
     }
-    onIncidentRef?.(currentIncident)
+    currentIncident = fallback
+    onIncidentRef?.(fallback)
+    return fallback
   }
 }
 
+// ─── Public API ───────────────────────────────────────────────────────────────
 const AccidentResponse = {
-  startMonitoring(frontVideoEl, onIncident, getGPS) {
-    onIncidentRef = onIncident || null
-    getGPSRef = getGPS || null
+  async init() {
+    await ensureModel()
+  },
 
-    if (!frontVideoEl) {
-      console.error('[AccidentResponse] startMonitoring requires frontVideoEl')
-      return
+  setOnIncident(callback) {
+    onIncidentRef = callback
+  },
+
+  async triggerManualSOS(frontVideoEl, getGPS) {
+    console.info('[AccidentResponse] Manual SOS triggered')
+    const gps = typeof getGPS === 'function' ? getGPS() : null
+    return await processIncident(frontVideoEl, gps)
+  },
+
+  async detectAccident(frontVideoEl, getGPS) {
+    const now = Date.now()
+    if (now - lastAlertTime < ALERT_COOLDOWN_MS) return null
+
+    const gps = typeof getGPS === 'function' ? getGPS() : null
+    const incident = await processIncident(frontVideoEl, gps)
+
+    if (incident && incident.severity !== SEVERITY.NONE) {
+      lastAlertTime = now
+      return incident
     }
 
-    console.info('[AccidentResponse] Monitoring started')
-  },
-
-  triggerCollisionAlert(frontVideoEl, getGPS) {
-    cancelCountdown()
-
-    console.info('[AccidentResponse] Collision alert received, starting 3-second countdown')
-
-    countdownTimer = setTimeout(async () => {
-      try {
-        const gps = typeof getGPS === 'function' ? getGPS() : null
-        if (!gps) {
-          console.warn('[AccidentResponse] GPS data unavailable')
-        }
-
-        await processIncident(
-          frontVideoEl,
-          gps || { lat: 37.7749, lon: -122.4194 }
-        )
-      } catch (e) {
-        console.error('[AccidentResponse] triggerCollisionAlert processing error:', e)
-      }
-    }, COUNTDOWN_MS)
-
-    return () => {
-      cancelCountdown()
-      console.info('[AccidentResponse] Collision alert cleared')
-    }
-  },
-
-  triggerManualSOS(frontVideoEl, getGPS) {
-    cancelCountdown()
-
-    return this.triggerCollisionAlert(frontVideoEl, getGPS)
-  },
-
-  cancelAlert() {
-    cancelCountdown()
-    console.info('[AccidentResponse] Alert cancelled')
+    return null
   },
 
   getLastIncident() {
-    return currentIncident ? { ...currentIncident } : null
+    return currentIncident
   },
 
-  clearModel() {
-    model = null
-    modelPromise = null
-    console.warn('[AccidentResponse] Cached model cleared')
+  cancelAlert() {
+    console.info('[AccidentResponse] Alert cancelled')
+    currentIncident = null
   },
 }
 

@@ -36,7 +36,7 @@ const NO_FACE_DURATION_MS = 3000    // 3 s of no face → missing alert
 const HEAD_OFFSET_RATIO = 0.20    // stricter: nose must displace >20% toward ear ← tightened
 const HEAD_DOWN_NORM = 0.06    // normalised y-distance threshold
 const COOLDOWN_MS = 8000    // 8 s between same-type alerts           ← increased
-const SAMPLE_INTERVAL_MS = 200     // 5 FPS polling
+const SAMPLE_INTERVAL_MS = 500     // 2 FPS polling - reduced from 5 FPS to save CPU for Alita
 
 // ─── Euclidean distance (2-D) ─────────────────────────────────────────────────
 function dist(a, b) {

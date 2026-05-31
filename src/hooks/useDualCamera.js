@@ -44,7 +44,20 @@ export default function useDualCamera() {
   const pairingLink = useMemo(() => {
     const encodedSignal = encodeURIComponent(signalUrl)
     const encodedRoom = encodeURIComponent(roomId)
-    return `https://${window.location.hostname}:8788/phone?room=${encodedRoom}&signal=${encodedSignal}`
+    
+    // Extract hostname from signalUrl if it contains an IP address
+    // This ensures phone link uses the same IP as the WebSocket connection
+    let hostname = window.location.hostname
+    try {
+      const signalHostMatch = signalUrl.match(/wss?:\/\/([^:\/]+)/)
+      if (signalHostMatch && signalHostMatch[1] !== 'localhost') {
+        hostname = signalHostMatch[1]
+      }
+    } catch (e) {
+      console.warn('[useDualCamera] Could not parse signal URL:', e)
+    }
+    
+    return `https://${hostname}:8788/phone?room=${encodedRoom}&signal=${encodedSignal}`
   }, [roomId, signalUrl])
 
   const stopPeer = useCallback(() => {
@@ -80,6 +93,26 @@ export default function useDualCamera() {
   const setBackStreamUrl = useCallback((url) => {
     const value = (url || '').trim()
     if (!value) return
+    
+    // Validate WebSocket URL format
+    if (!value.startsWith('ws://') && !value.startsWith('wss://')) {
+      setBackError('Invalid WebSocket URL: must start with ws:// or wss://')
+      return
+    }
+    
+    // Validate URL structure
+    try {
+      const parsed = new URL(value)
+      if (!parsed.hostname) {
+        setBackError('Invalid WebSocket URL: missing hostname')
+        return
+      }
+    } catch (e) {
+      setBackError(`Invalid WebSocket URL: ${e.message}`)
+      return
+    }
+    
+    // Only save if valid
     localStorage.setItem(LS_SIGNAL_URL, value)
     _setSignalUrl(value)
     setBackError(null)
@@ -144,7 +177,17 @@ export default function useDualCamera() {
     setConnectionStatus('testing')
     setBackError(null)
 
-    const ws = new WebSocket(signalUrl)
+    let ws
+    try {
+      console.log('[DEBUG] Creating WebSocket with URL:', signalUrl)
+      ws = new WebSocket(signalUrl)
+      console.log('[DEBUG] WebSocket created successfully')
+    } catch (e) {
+      console.error('[DEBUG] WebSocket creation failed:', e)
+      setBackError(`Invalid WebSocket URL: ${e.message}`)
+      setConnectionStatus('fail')
+      return
+    }
     wsRef.current = ws
 
     const pc = new RTCPeerConnection({
@@ -159,8 +202,13 @@ export default function useDualCamera() {
     }
 
     pc.ontrack = (event) => {
+      console.log('[DEBUG] pc.ontrack fired! Event:', event)
       const stream = event.streams?.[0]
-      if (!stream) return
+      if (!stream) {
+        console.warn('[DEBUG] pc.ontrack: No stream in event')
+        return
+      }
+      console.log('[DEBUG] pc.ontrack: Stream received, tracks:', stream.getTracks().length)
       remoteStreamRef.current = stream
       const vid = backVideoRef.current
       if (vid) {
@@ -191,50 +239,86 @@ export default function useDualCamera() {
     }
 
     ws.onopen = () => {
+      console.log('[DEBUG] ws.onopen fired! WebSocket connected successfully')
+      console.log('[DEBUG] Sending join message with room:', roomId)
       ws.send(JSON.stringify({ type: 'join', role: 'viewer', room: roomId }))
       console.log('[useDualCamera] Signaling connected as viewer')
     }
 
     ws.onmessage = async (event) => {
+      console.log('[DEBUG] ws.onmessage received:', event.data)
       let message
-      try { message = JSON.parse(event.data) } catch { return }
+      try { 
+        message = JSON.parse(event.data)
+        console.log('[DEBUG] Parsed message:', message)
+      } catch (e) {
+        console.error('[DEBUG] Failed to parse message:', e)
+        return
+      }
 
       if (message.type === 'peer-ready' && message.role === 'publisher') {
+        console.log('[DEBUG] Publisher is ready, creating offer...')
         try {
           const offer = await pc.createOffer({ offerToReceiveVideo: true, offerToReceiveAudio: false })
+          console.log('[DEBUG] Offer created:', offer)
           await pc.setLocalDescription(offer)
+          console.log('[DEBUG] Local description set, sending offer to server')
           ws.send(JSON.stringify({ type: 'offer', role: 'viewer', room: roomId, sdp: offer }))
         } catch (e) {
+          console.error('[DEBUG] Offer creation failed:', e)
           setBackError(`Offer creation failed: ${e.message}`)
         }
         return
       }
 
       if (message.type === 'answer' && message.sdp) {
+        console.log('[DEBUG] Received answer from publisher')
         try {
           await pc.setRemoteDescription(new RTCSessionDescription(message.sdp))
+          console.log('[DEBUG] Remote description set successfully')
         } catch (e) {
+          console.error('[DEBUG] Answer failed:', e)
           setBackError(`Answer failed: ${e.message}`)
         }
         return
       }
 
       if (message.type === 'candidate' && message.candidate) {
+        console.log('[DEBUG] Received ICE candidate')
         try {
           await pc.addIceCandidate(new RTCIceCandidate(message.candidate))
+          console.log('[DEBUG] ICE candidate added successfully')
         } catch (e) {
-          console.warn('[useDualCamera] addIceCandidate failed:', e)
+          console.warn('[DEBUG] addIceCandidate failed:', e)
         }
       }
     }
 
-    ws.onerror = () => {
+    ws.onerror = (event) => {
+      console.error('[DEBUG] ws.onerror fired! Event:', event)
+      console.error('[DEBUG] WebSocket error details:', {
+        type: event.type,
+        target: event.target,
+        readyState: ws.readyState,
+        url: ws.url
+      })
       setConnectionStatus('fail')
       setBackError('Signaling server unreachable. Start server and retry.')
     }
 
-    ws.onclose = () => {
-      if (!stoppedRef.current) setConnectionStatus('fail')
+    ws.onclose = (event) => {
+      console.log('[DEBUG] ws.onclose fired! Event:', {
+        code: event.code,
+        reason: event.reason,
+        wasClean: event.wasClean,
+        timeStamp: event.timeStamp
+      })
+      if (!stoppedRef.current) {
+        console.log('[DEBUG] Setting connection status to fail (not stopped)')
+        setConnectionStatus('fail')
+      } else {
+        console.log('[DEBUG] Connection closed but stopped flag is true')
+      }
     }
   }, [appType, roomId, signalUrl, startFramePump, stopPeer])
 

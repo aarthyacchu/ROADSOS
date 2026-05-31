@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { QRCodeSVG } from 'qrcode.react'
 import { BACK_CAM_TYPE } from '../hooks/useDualCamera'
 
 function GearIcon({ size = 18 }) {
@@ -16,11 +17,20 @@ export function GearButton({ onClick, active }) {
       id="topbar-settings-btn"
       onClick={onClick}
       title="Camera Settings"
-      className="flex items-center justify-center w-9 h-9 rounded transition-all duration-200 cursor-pointer border-0"
       style={{
-        background: active ? 'rgba(251,191,36,0.15)' : 'rgba(255,255,255,0.05)',
-        border: `1px solid ${active ? 'rgba(251,191,36,0.4)' : 'rgba(255,255,255,0.1)'}`,
-        color: active ? '#fbbf24' : 'rgba(255,255,255,0.6)',
+        width: 36,
+        height: 36,
+        borderRadius: 10,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        cursor: 'pointer',
+        border: 'none',
+        background: active ? 'rgba(139,92,246,0.2)' : 'rgba(139,92,246,0.08)',
+        border: active ? '1px solid rgba(139,92,246,0.5)' : '1px solid rgba(139,92,246,0.2)',
+        color: active ? '#a78bfa' : '#94a3b8',
+        boxShadow: active ? '0 0 12px rgba(139,92,246,0.3)' : 'none',
+        transition: 'all 0.2s ease',
       }}
     >
       <GearIcon size={16} />
@@ -58,93 +68,183 @@ export default function SettingsPanel({
 
   return (
     <>
-      <div className="fixed inset-0 z-40" style={{ background: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(4px)' }} onClick={onClose} />
+      <div
+        style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: 40,
+          background: 'rgba(0,0,0,0.6)',
+          backdropFilter: 'blur(8px)',
+          WebkitBackdropFilter: 'blur(8px)',
+        }}
+        onClick={onClose}
+      />
 
-      <div className="fixed z-50 fade-in" style={{ top: 56, right: 12, width: 420, background: '#111111', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 12, boxShadow: '0 24px 48px rgba(0,0,0,0.6)', overflow: 'hidden' }}>
-        <div className="px-4 py-3" style={{ borderBottom: '1px solid rgba(255,255,255,0.07)', color: '#e5e7eb', fontWeight: 600 }}>
-          Phone Camera Transport
+      <div
+        style={{
+          position: 'fixed',
+          zIndex: 50,
+          top: 64,
+          right: 16,
+          width: 360,
+          background: 'rgba(15,10,30,0.95)',
+          border: '1px solid rgba(139,92,246,0.25)',
+          borderRadius: 16,
+          boxShadow: '0 24px 48px rgba(0,0,0,0.8), 0 0 40px rgba(139,92,246,0.15)',
+          overflow: 'hidden',
+          backdropFilter: 'blur(20px)',
+          WebkitBackdropFilter: 'blur(20px)',
+          animation: 'alert-in 0.3s cubic-bezier(.22,1,.36,1)',
+        }}
+      >
+        {/* Header */}
+        <div style={{
+          padding: '14px 20px',
+          borderBottom: '1px solid rgba(139,92,246,0.2)',
+          color: '#f1f5f9',
+          fontWeight: 700,
+          fontSize: 15,
+          fontFamily: "'Orbitron',sans-serif",
+          letterSpacing: '0.1em',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+        }}>
+          <span>PHONE CAMERA TRANSPORT</span>
+          <button
+            onClick={onClose}
+            style={{
+              width: 24,
+              height: 24,
+              borderRadius: '50%',
+              border: '1px solid rgba(139,92,246,0.3)',
+              background: 'transparent',
+              color: '#94a3b8',
+              cursor: 'pointer',
+              fontSize: 16,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            ×
+          </button>
         </div>
 
-        <div className="p-4 flex flex-col gap-4">
-          <div className="flex flex-col gap-1.5">
-            <label style={{ fontSize: 11, fontWeight: 600, color: '#9ca3af', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-              Back Camera Mode
-            </label>
-            <select
-              value={appType}
-              onChange={(e) => setAppType(e.target.value)}
-              className="w-full rounded px-3 py-2 text-sm cursor-pointer"
-              style={{ background: '#1a1a1a', border: '1px solid rgba(255,255,255,0.12)', color: '#e5e7eb', outline: 'none' }}
-            >
-              <option value={BACK_CAM_TYPE.PHONE_WEBRTC}>Phone Camera via WebRTC (recommended)</option>
-            </select>
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <label style={{ fontSize: 11, fontWeight: 600, color: '#9ca3af', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-              Signaling WebSocket URL
+        <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {/* Signaling WebSocket URL */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <label style={{
+              fontSize: 11,
+              fontWeight: 700,
+              color: '#94a3b8',
+              letterSpacing: '0.15em',
+              textTransform: 'uppercase',
+              fontFamily: "'Inter',sans-serif",
+            }}>
+              SIGNALING WEBSOCKET URL
             </label>
             <input
               ref={inputRef}
               type="text"
               value={draftSignalUrl}
               onChange={(e) => setDraftSignalUrl(e.target.value)}
-              className="w-full rounded px-3 py-2 text-sm font-mono"
-              style={{ background: '#1a1a1a', border: '1px solid rgba(255,255,255,0.12)', color: '#e5e7eb', outline: 'none' }}
+              style={{
+                width: '100%',
+                borderRadius: 10,
+                padding: '10px 14px',
+                fontSize: 13,
+                fontFamily: "'Courier New', monospace",
+                background: 'rgba(139,92,246,0.08)',
+                border: '1px solid rgba(139,92,246,0.25)',
+                color: '#f1f5f9',
+                outline: 'none',
+              }}
             />
           </div>
 
-          <div className="flex flex-col gap-1.5">
-            <label style={{ fontSize: 11, fontWeight: 600, color: '#9ca3af', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-              Room ID
-            </label>
-            <input
-              type="text"
-              value={draftRoom}
-              onChange={(e) => setDraftRoom(e.target.value)}
-              className="w-full rounded px-3 py-2 text-sm font-mono"
-              style={{ background: '#1a1a1a', border: '1px solid rgba(255,255,255,0.12)', color: '#e5e7eb', outline: 'none' }}
-            />
+          {/* Pairing Link Info Box */}
+          <div style={{
+            fontSize: 12,
+            color: '#a78bfa',
+            lineHeight: 1.6,
+            border: '1px solid rgba(139,92,246,0.3)',
+            borderRadius: 10,
+            padding: 12,
+            background: 'rgba(139,92,246,0.08)',
+            fontFamily: "'Inter',sans-serif",
+          }}>
+            <div style={{ fontWeight: 600, marginBottom: 6, color: '#c4b5fd' }}>
+              Open this exact URL on phone browser:
+            </div>
+            
+            {/* QR Code */}
+            <div style={{ 
+              display: 'flex', 
+              justifyContent: 'center', 
+              margin: '8px 0',
+              padding: 6,
+              background: 'white',
+              borderRadius: 6,
+            }}>
+              <QRCodeSVG 
+                value={pairingLink} 
+                size={120}
+                level="M"
+                includeMargin={false}
+              />
+            </div>
+            
+            <div style={{ fontFamily: "'Courier New', monospace", fontSize: 11, wordBreak: 'break-all' }}>
+              {pairingLink}
+            </div>
           </div>
 
-          <div style={{ fontSize: 12, color: '#93c5fd', lineHeight: 1.6, border: '1px solid rgba(59,130,246,0.25)', borderRadius: 8, padding: 10, background: 'rgba(30,58,138,0.12)' }}>
-            Open this exact URL on phone browser:<br />{pairingLink}
-          </div>
-
+          {/* Error Message */}
           {backError && (
-            <div style={{ fontSize: 12, color: '#fca5a5', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 8, padding: 10, background: 'rgba(127,29,29,0.2)' }}>
+            <div style={{
+              fontSize: 12,
+              color: '#fca5a5',
+              border: '1px solid rgba(239,68,68,0.3)',
+              borderRadius: 10,
+              padding: 12,
+              background: 'rgba(239,68,68,0.08)',
+              fontFamily: "'Inter',sans-serif",
+            }}>
               {backError}
             </div>
           )}
 
-          <div className="flex items-center justify-between text-xs" style={{ color: '#cbd5e1' }}>
-            <span>Connection: {connectionStatus}</span>
-            <button
-              onClick={testConnection}
-              className="px-3 py-1 rounded"
-              style={{ background: 'rgba(59,130,246,0.16)', border: '1px solid rgba(59,130,246,0.35)', color: '#93c5fd' }}
-            >
-              Test
-            </button>
+          {/* Connection Status */}
+          <div style={{
+            fontSize: 12,
+            color: '#94a3b8',
+            fontFamily: "'Inter',sans-serif",
+          }}>
+            Connection: <span style={{ color: connectionStatus === 'fail' ? '#f87171' : '#a78bfa', fontWeight: 600 }}>{connectionStatus}</span>
           </div>
 
-          <div className="flex gap-2">
+          {/* Action Buttons */}
+          <div style={{ display: 'flex', gap: 10, marginTop: 4 }}>
             <button
               onClick={() => {
                 setBackStreamUrl(draftSignalUrl)
-                setRoomId?.(draftRoom)
               }}
-              className="flex-1 py-2 rounded text-sm font-semibold"
-              style={{ background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.3)', color: '#f87171' }}
+              style={{
+                flex: 1,
+                padding: '12px 0',
+                borderRadius: 10,
+                fontSize: 13,
+                fontWeight: 700,
+                background: 'rgba(239,68,68,0.12)',
+                border: '1px solid rgba(239,68,68,0.3)',
+                color: '#f87171',
+                cursor: 'pointer',
+                fontFamily: "'Inter',sans-serif",
+                letterSpacing: '0.05em',
+              }}
             >
               Save + Restart
-            </button>
-            <button
-              onClick={retryIvcam}
-              className="px-3 py-2 rounded text-sm"
-              style={{ background: 'rgba(59,130,246,0.15)', border: '1px solid rgba(59,130,246,0.3)', color: '#93c5fd' }}
-            >
-              Retry
             </button>
           </div>
         </div>
