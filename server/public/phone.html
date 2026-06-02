@@ -40,7 +40,7 @@
     const url = new URL(window.location.href)
     const signalInput = document.getElementById('signal')
     const roomInput = document.getElementById('room')
-    signalInput.value = url.searchParams.get('signal') || `ws://${window.location.hostname}:8787/ws`
+    signalInput.value = url.searchParams.get('signal') || `wss://${window.location.hostname}:8788/ws`
     roomInput.value = url.searchParams.get('room') || 'alita-road'
 
     const statusEl = document.getElementById('status')

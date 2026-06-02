@@ -8,7 +8,7 @@ export const BACK_CAM_TYPE = {
   PHONE_WEBRTC: 'phone_webrtc',
 }
 
-const DEFAULT_SIGNAL_URL = `ws://${window.location.hostname}:8787/ws`
+const DEFAULT_SIGNAL_URL = `wss://${window.location.hostname}:8788/ws`
 const DEFAULT_ROOM = 'alita-road'
 const FRAME_INTERVAL_MS = 90
 
@@ -37,10 +37,14 @@ export default function useDualCamera() {
   const reconnectTimerRef = useRef(null)
   const stoppedRef = useRef(false)
 
+  // Use a ref instead of state inside the frame pump — avoids stale closure
+  // and the infinite reconnect loop it causes
+  const canvasReadyRef = useRef(false)
+
   const pairingLink = useMemo(() => {
     const encodedSignal = encodeURIComponent(signalUrl)
     const encodedRoom = encodeURIComponent(roomId)
-    return `http://${window.location.hostname}:8787/phone?room=${encodedRoom}&signal=${encodedSignal}`
+    return `https://${window.location.hostname}:8788/phone?room=${encodedRoom}&signal=${encodedSignal}`
   }, [roomId, signalUrl])
 
   const stopPeer = useCallback(() => {
@@ -48,25 +52,21 @@ export default function useDualCamera() {
       clearInterval(frameTimerRef.current)
       frameTimerRef.current = null
     }
-
     if (pcRef.current) {
-      try { pcRef.current.close() } catch {}
+      try { pcRef.current.close() } catch { }
       pcRef.current = null
     }
-
     if (wsRef.current) {
-      try { wsRef.current.close() } catch {}
+      try { wsRef.current.close() } catch { }
       wsRef.current = null
     }
-
     if (remoteStreamRef.current) {
       remoteStreamRef.current.getTracks().forEach((t) => t.stop())
       remoteStreamRef.current = null
     }
-
     if (backVideoRef.current) backVideoRef.current.srcObject = null
-
     drawLockRef.current = false
+    canvasReadyRef.current = false
     setBackConnected(false)
     setCanvasReady(false)
   }, [])
@@ -92,6 +92,8 @@ export default function useDualCamera() {
     setBackError(null)
   }, [])
 
+  // FIXED: empty deps [] — startFramePump reference never changes,
+  // so connectWebRtcBackCamera never gets recreated, loop is broken
   const startFramePump = useCallback(() => {
     if (frameTimerRef.current) clearInterval(frameTimerRef.current)
 
@@ -114,19 +116,25 @@ export default function useDualCamera() {
         }
 
         ctx.drawImage(v, 0, 0, w, h)
-        const px = ctx.getImageData((w / 2) | 0, (h / 2) | 0, 1, 1).data
-        if (px[3] > 0 && !canvasReady) {
-          setCanvasReady(true)
-          console.log('[useDualCamera] Canvas ready for TensorFlow')
+
+        // Read from ref, not state — no stale closure
+        if (!canvasReadyRef.current) {
+          const px = ctx.getImageData((w / 2) | 0, (h / 2) | 0, 1, 1).data
+          if (px[3] > 0) {
+            canvasReadyRef.current = true
+            setCanvasReady(true)
+            console.log('[useDualCamera] Canvas ready for TensorFlow')
+          }
         }
       } catch (e) {
         console.error('[useDualCamera] Frame pump error:', e)
+        canvasReadyRef.current = false
         setCanvasReady(false)
       } finally {
         drawLockRef.current = false
       }
     }, FRAME_INTERVAL_MS)
-  }, [canvasReady])
+  }, []) // <-- EMPTY: this is the fix
 
   const connectWebRtcBackCamera = useCallback(() => {
     if (appType !== BACK_CAM_TYPE.PHONE_WEBRTC) return
@@ -134,6 +142,7 @@ export default function useDualCamera() {
     stopPeer()
     stoppedRef.current = false
     setConnectionStatus('testing')
+    setBackError(null)
 
     const ws = new WebSocket(signalUrl)
     wsRef.current = ws
@@ -153,7 +162,11 @@ export default function useDualCamera() {
       const stream = event.streams?.[0]
       if (!stream) return
       remoteStreamRef.current = stream
-      if (backVideoRef.current) backVideoRef.current.srcObject = stream
+      const vid = backVideoRef.current
+      if (vid) {
+        vid.srcObject = stream
+        vid.play().catch((e) => console.warn('[useDualCamera] back video play():', e))
+      }
       setBackConnected(true)
       setBackError(null)
       setConnectionStatus('ok')
@@ -166,8 +179,8 @@ export default function useDualCamera() {
       console.log('[useDualCamera] Peer state:', state)
       if (state === 'failed' || state === 'disconnected' || state === 'closed') {
         setBackConnected(false)
+        canvasReadyRef.current = false
         setCanvasReady(false)
-
         if (!stoppedRef.current) {
           setBackError('Phone camera disconnected. Retrying WebRTC...')
           reconnectTimerRef.current = setTimeout(() => {
@@ -225,33 +238,36 @@ export default function useDualCamera() {
     }
   }, [appType, roomId, signalUrl, startFramePump, stopPeer])
 
+  // Front camera
   useEffect(() => {
     let mounted = true
-
     async function startFrontCam() {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
-        if (!mounted) {
-          stream.getTracks().forEach((t) => t.stop())
-          return
-        }
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false })
+        if (!mounted) { stream.getTracks().forEach((t) => t.stop()); return }
         setFrontStream(stream)
         setError(null)
-        if (frontVideoRef.current) frontVideoRef.current.srcObject = stream
       } catch (e) {
         console.error('[useDualCamera] Front camera error:', e)
         setError(`Front camera error: ${e.message}`)
       }
     }
-
     startFrontCam()
     return () => { mounted = false }
   }, [])
 
+  // Attach frontStream to video element whenever either changes
+  useEffect(() => {
+    const vid = frontVideoRef.current
+    if (!vid || !frontStream) return
+    if (vid.srcObject === frontStream) return
+    vid.srcObject = frontStream
+    vid.play().catch((e) => console.warn('[useDualCamera] front video play():', e))
+  }, [frontStream])
+
   useEffect(() => {
     if (appType !== BACK_CAM_TYPE.PHONE_WEBRTC) return undefined
     connectWebRtcBackCamera()
-
     return () => {
       stoppedRef.current = true
       clearTimeout(reconnectTimerRef.current)
@@ -262,7 +278,7 @@ export default function useDualCamera() {
   const testConnection = useCallback(async () => {
     setConnectionStatus('testing')
     try {
-      const response = await fetch(`http://${window.location.hostname}:8787/health`)
+      const response = await fetch(`https://${window.location.hostname}:8788/health`)
       setConnectionStatus(response.ok ? 'ok' : 'fail')
     } catch {
       setConnectionStatus('fail')
@@ -291,8 +307,8 @@ export default function useDualCamera() {
     appType,
     setAppType,
     backError,
-    handleBackImgError: () => {},
-    handleBackImgLoad: () => {},
+    handleBackImgError: () => { },
+    handleBackImgLoad: () => { },
     canvasReady,
     connectionStatus,
     testConnection,
