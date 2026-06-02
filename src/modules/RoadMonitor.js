@@ -1,271 +1,202 @@
-/**
- * RoadMonitor.js
- *
- * Real-time road & pedestrian detector powered by TensorFlow.js COCO-SSD.
- * Reads frames from the hidden canvas exported by useDualCamera (getBackCanvas).
- *
- * Public API:
- *   RoadMonitor.start(getCanvasFn, overlayCanvas, onAlert)
- *   RoadMonitor.stop()
- *   RoadMonitor.getDetections()  →  [{ label, confidence, proximity }]
- */
+const SAMPLE_INTERVAL_MS = 200
+const COOLDOWN_MS = 3500
+const MIN_CONF = 0.42
+const VEHICLES = new Set(['car', 'bus', 'truck', 'motorcycle', 'bicycle'])
 
-// ─── Constants ────────────────────────────────────────────────────────────────
-const SAMPLE_INTERVAL_MS  = 200          // 5 FPS
-const COOLDOWN_MS         = 4000         // 4 s between same-type alerts
-const CLOSE_THRESHOLD     = 0.60         // bbox height > 60 % of frame → close
-const MEDIUM_THRESHOLD    = 0.30         // 30–60 % → medium
-const COLLISION_FRAMES    = 3            // bbox must grow across 3 consecutive frames
-const VEHICLE_CLASSES     = ['car', 'truck', 'bus', 'motorcycle', 'bicycle']
-const PERSON_CLASS        = 'person'
-const MIN_CONFIDENCE      = 0.45         // ignore weak detections
+let model = null
+let modelPromise = null
+let running = false
+let inFlight = false
+let timer = null
+let getCanvasRef = null
+let overlayCanvasRef = null
+let overlayCtx = null
+let onAlertRef = null
 
-// ─── Colour map ───────────────────────────────────────────────────────────────
-const PROXIMITY_COLOR = {
-  close:  '#ef4444',   // red
-  medium: '#f59e0b',   // amber
-  far:    '#22c55e',   // green
-}
-
-// ─── Module state ─────────────────────────────────────────────────────────────
-let _model          = null
-let _intervalId     = null
-let _onAlert        = null
-let _active         = false
-let _getCanvas      = null   // () => HTMLCanvasElement
-let _overlayCanvas  = null
-let _overlayCtx     = null
-
-// Last fired timestamp per alert type
-const _lastFired = {
+const lastAlertAt = {
   pedestrian: 0,
-  vehicle:    0,
-  collision:  0,
+  vehicle: 0,
+  collision: 0,
 }
 
-// Bbox size history for collision detection (area per class across last N frames)
-const _bboxHistory = {}   // { [class]: [area, area, area] }
+let lastDetections = []
 
-// Latest detections snapshot (for getDetections())
-let _latestDetections = []
+function fire(type, message) {
+  const now = Date.now()
+  if (now - (lastAlertAt[type] || 0) < COOLDOWN_MS) return
+  lastAlertAt[type] = now
+  onAlertRef?.(type, message)
+  console.info(`[RoadMonitor] alert: ${type} -> ${message}`)
+}
 
-// ─── Proximity from bbox ──────────────────────────────────────────────────────
-function getProximity(bbox, frameHeight) {
-  const heightRatio = bbox[3] / frameHeight
-  if (heightRatio > CLOSE_THRESHOLD)  return 'close'
-  if (heightRatio > MEDIUM_THRESHOLD) return 'medium'
+async function ensureModel() {
+  if (model) return model
+  if (modelPromise) return modelPromise
+
+  modelPromise = (async () => {
+    if (!window.cocoSsd) throw new Error('window.cocoSsd missing. Ensure coco-ssd script is loaded.')
+    console.info('[RoadMonitor] Loading COCO-SSD...')
+    model = await window.cocoSsd.load({ base: 'lite_mobilenet_v2' })
+    console.info('[RoadMonitor] COCO-SSD ready')
+    return model
+  })()
+
+  return modelPromise
+}
+
+function proximityByHeightRatio(h, frameH) {
+  const r = h / frameH
+  if (r >= 0.58) return 'close'
+  if (r >= 0.28) return 'medium'
   return 'far'
 }
 
-// ─── Fire alert with cooldown ─────────────────────────────────────────────────
-function fireAlert(type, message) {
-  const now = Date.now()
-  if (now - (_lastFired[type] ?? 0) < COOLDOWN_MS) return
-  _lastFired[type] = now
-  if (typeof _onAlert === 'function') _onAlert(type, message)
-  console.info(`[RoadMonitor] Alert — ${type}: ${message}`)
-}
-
-// ─── Draw overlay on canvas ───────────────────────────────────────────────────
-function drawOverlay(detections, frameW, frameH) {
-  if (!_overlayCtx || !_overlayCanvas) return
-
-  // Sync canvas size to frame
-  if (_overlayCanvas.width !== frameW || _overlayCanvas.height !== frameH) {
-    _overlayCanvas.width  = frameW
-    _overlayCanvas.height = frameH
+function draw(detections, frameW, frameH) {
+  if (!overlayCtx || !overlayCanvasRef) return
+  if (overlayCanvasRef.width !== frameW || overlayCanvasRef.height !== frameH) {
+    overlayCanvasRef.width = frameW
+    overlayCanvasRef.height = frameH
   }
 
-  _overlayCtx.clearRect(0, 0, frameW, frameH)
+  overlayCtx.clearRect(0, 0, frameW, frameH)
 
-  detections.forEach(({ label, confidence, bbox, proximity }) => {
-    const [x, y, w, h] = bbox
-    const color = PROXIMITY_COLOR[proximity]
+  for (const d of detections) {
+    const [x, y, w, h] = d.bbox
+    const color = d.proximity === 'close' ? '#ef4444' : d.proximity === 'medium' ? '#f59e0b' : '#22c55e'
 
-    // Box
-    _overlayCtx.strokeStyle = color
-    _overlayCtx.lineWidth   = proximity === 'close' ? 3 : 2
-    _overlayCtx.strokeRect(x, y, w, h)
+    overlayCtx.strokeStyle = color
+    overlayCtx.lineWidth = d.proximity === 'close' ? 3 : 2
+    overlayCtx.strokeRect(x, y, w, h)
 
-    // Semi-transparent fill for close items
-    if (proximity === 'close') {
-      _overlayCtx.fillStyle = color.replace(')', ', 0.08)').replace('rgb', 'rgba')
-      // Use a simple rgba approach
-      _overlayCtx.globalAlpha = 0.08
-      _overlayCtx.fillStyle   = color
-      _overlayCtx.fillRect(x, y, w, h)
-      _overlayCtx.globalAlpha = 1
-    }
+    const text = `${d.label} ${(d.score * 100).toFixed(0)}%`
+    overlayCtx.font = '600 12px monospace'
+    const tw = overlayCtx.measureText(text).width + 10
+    const ty = y > 20 ? y - 18 : y + h + 2
 
-    // Label background
-    const labelText = `${label} ${Math.round(confidence * 100)}%`
-    _overlayCtx.font         = 'bold 11px monospace'
-    const textW = _overlayCtx.measureText(labelText).width + 8
-    _overlayCtx.fillStyle    = 'rgba(0,0,0,0.65)'
-    _overlayCtx.fillRect(x, y > 14 ? y - 16 : y + h, textW, 16)
-
-    // Label text
-    _overlayCtx.fillStyle = color
-    _overlayCtx.fillText(labelText, x + 4, y > 14 ? y - 4 : y + h + 12)
-  })
+    overlayCtx.fillStyle = 'rgba(0,0,0,0.72)'
+    overlayCtx.fillRect(x, ty, tw, 16)
+    overlayCtx.fillStyle = color
+    overlayCtx.fillText(text, x + 5, ty + 12)
+  }
 }
 
-// ─── Main sample function ─────────────────────────────────────────────────────
-let _inFlight = false   // guard against overlapping async calls
-let _firstDetectionLogged = false
-
-async function _sample() {
-  if (!_active || !_model || !_getCanvas || _inFlight) return
-  _inFlight = true
+async function sample() {
+  if (!running || inFlight || !getCanvasRef) return
+  inFlight = true
 
   try {
-    const canvas = _getCanvas()
-    if (!canvas || canvas.width === 0 || canvas.height === 0) return
-
-    let predictions
-    try {
-      predictions = await _model.detect(canvas)
-    } catch (e) {
-      return   // frame not ready — skip
-    }
-
-    if (!_active) return   // stopped while awaiting
-
-    // Log first raw detection for debugging
-    if (!_firstDetectionLogged && predictions.length > 0) {
-      _firstDetectionLogged = true
-      console.info('[RoadMonitor] First raw detections:', predictions.map(p => `${p.class} (${(p.score * 100).toFixed(0)}%)`).join(', '))
-    }
+    const canvas = getCanvasRef()
+    if (!canvas) return
 
     const frameW = canvas.width
     const frameH = canvas.height
+    if (!frameW || !frameH) return
 
-    // Filter and enrich detections
-    const detections = predictions
-      .filter(p => p.score >= MIN_CONFIDENCE &&
-        (p.class === PERSON_CLASS || VEHICLE_CLASSES.includes(p.class)))
-      .map(p => ({
-        label:      p.class,
-        confidence: p.score,
-        bbox:       p.bbox,   // [x, y, width, height]
-        proximity:  getProximity(p.bbox, frameH),
-        area:       p.bbox[2] * p.bbox[3],
-      }))
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    if (!ctx) return
 
-    _latestDetections = detections.map(({ label, confidence, proximity }) =>
-      ({ label, confidence, proximity })
-    )
+    let px
+    try {
+      px = ctx.getImageData((frameW / 2) | 0, (frameH / 2) | 0, 1, 1).data
+    } catch (e) {
+      console.error('[RoadMonitor] Canvas tainted or unreadable:', e)
+      fire('collision', 'Back camera frame is unreadable. Restarting stream.')
+      return
+    }
+    if (px[3] === 0) return
 
-    // Draw overlay
-    drawOverlay(detections, frameW, frameH)
+    const m = await ensureModel()
+    if (!running) return
 
-    // ── Alert logic ──────────────────────────────────────────────────────────
+    const preds = await m.detect(canvas)
+    if (!running) return
 
-    // 1. Pedestrian close
-    const closePerson = detections.find(d => d.label === PERSON_CLASS && d.proximity === 'close')
-    if (closePerson) fireAlert('pedestrian', 'Pedestrian very close — slow down!')
-
-    // 2. Vehicle close
-    const closeVehicle = detections.find(d => VEHICLE_CLASSES.includes(d.label) && d.proximity === 'close')
-    if (closeVehicle) fireAlert('vehicle', 'Vehicle dangerously close!')
-
-    // 3. Collision risk — bbox growing across last 3 frames
-    for (const d of detections) {
-      if (d.proximity !== 'close' && d.proximity !== 'medium') continue
-      const hist = _bboxHistory[d.label] ?? []
-      hist.push(d.area)
-      if (hist.length > COLLISION_FRAMES) hist.shift()
-      _bboxHistory[d.label] = hist
-
-      if (hist.length === COLLISION_FRAMES) {
-        const growing = hist[0] < hist[1] && hist[1] < hist[2]
-        if (growing && d.proximity === 'close') {
-          fireAlert('collision', 'Danger! Collision risk — brake now!')
+    const detections = preds
+      .filter((p) => p.score >= MIN_CONF && (p.class === 'person' || VEHICLES.has(p.class)))
+      .map((p) => {
+        const [x, y, w, h] = p.bbox
+        return {
+          label: p.class,
+          score: p.score,
+          bbox: [x, y, w, h],
+          proximity: proximityByHeightRatio(h, frameH),
+          area: w * h,
         }
-      }
-    }
+      })
 
-    // Clear history for classes not seen this frame
-    const seenClasses = new Set(detections.map(d => d.label))
-    for (const cls of Object.keys(_bboxHistory)) {
-      if (!seenClasses.has(cls)) delete _bboxHistory[cls]
-    }
+    lastDetections = detections
+    draw(detections, frameW, frameH)
+
+    const closePed = detections.find((d) => d.label === 'person' && d.proximity === 'close')
+    if (closePed) fire('pedestrian', 'Pedestrian very close, slow down')
+
+    const closeVeh = detections.find((d) => VEHICLES.has(d.label) && d.proximity === 'close')
+    if (closeVeh) fire('vehicle', 'Vehicle dangerously close')
+
+    if (closeVeh && closePed) fire('collision', 'High collision risk ahead, brake now')
+  } catch (e) {
+    console.error('[RoadMonitor] Detection loop error:', e)
   } finally {
-    _inFlight = false
+    inFlight = false
   }
 }
 
-// ─── Public API ───────────────────────────────────────────────────────────────
 const RoadMonitor = {
+  async start(getCanvas, overlayCanvas, onAlert) {
+    this.stop()
 
-  /**
-   * Start road monitoring.
-   * @param {() => HTMLCanvasElement} getCanvasFn   — from useDualCamera.getBackCanvas()
-   * @param {HTMLCanvasElement}       overlayCanvas  — positioned absolutely over back cam
-   * @param {function}                onAlert        — callback(type, message)
-   */
-  async start(getCanvasFn, overlayCanvas, onAlert) {
-    if (_active) {
-      console.warn('[RoadMonitor] Already active — call stop() first.')
-      return
-    }
-    if (!getCanvasFn) {
-      console.error('[RoadMonitor] getCanvasFn is required.')
+    if (typeof getCanvas !== 'function') {
+      console.error('[RoadMonitor] start failed: missing getCanvas')
       return
     }
 
-    _getCanvas     = getCanvasFn
-    _overlayCanvas = overlayCanvas
-    _overlayCtx    = overlayCanvas ? overlayCanvas.getContext('2d') : null
-    _onAlert       = onAlert
-    _active        = true
+    getCanvasRef = getCanvas
+    overlayCanvasRef = overlayCanvas || null
+    overlayCtx = overlayCanvas ? overlayCanvas.getContext('2d') : null
+    onAlertRef = onAlert || null
 
-    Object.keys(_lastFired).forEach(k  => { _lastFired[k]    = 0 })
-    Object.keys(_bboxHistory).forEach(k => { delete _bboxHistory[k] })
-    _latestDetections = []
+    lastDetections = []
+    Object.keys(lastAlertAt).forEach((k) => { lastAlertAt[k] = 0 })
 
-    // Load COCO-SSD model
     try {
-      console.info('[RoadMonitor] Loading COCO-SSD model…')
-      // cocoSsd is loaded via CDN script tag — available as window.cocoSsd
-      if (!window.cocoSsd) {
-        console.error('[RoadMonitor] window.cocoSsd not found — make sure the CDN script is loaded in index.html')
-        _active = false
-        return
-      }
-      _model = await window.cocoSsd.load({ base: 'lite_mobilenet_v2' })
-      console.info('[RoadMonitor] COCO-SSD ready ✓')
-    } catch (err) {
-      console.error('[RoadMonitor] Model load failed:', err)
-      _active = false
+      await ensureModel()
+    } catch (e) {
+      console.error('[RoadMonitor] Model load failed:', e)
       return
     }
 
-    if (!_active) return   // stop() called during model load
-
-    _intervalId = setInterval(_sample, SAMPLE_INTERVAL_MS)
-    console.info('[RoadMonitor] Started.')
+    running = true
+    timer = setInterval(sample, SAMPLE_INTERVAL_MS)
+    console.info('[RoadMonitor] Started')
   },
 
   stop() {
-    _active = false
-    if (_intervalId !== null) { clearInterval(_intervalId); _intervalId = null }
-    if (_overlayCtx && _overlayCanvas) {
-      _overlayCtx.clearRect(0, 0, _overlayCanvas.width, _overlayCanvas.height)
+    running = false
+    inFlight = false
+
+    if (timer) {
+      clearInterval(timer)
+      timer = null
     }
-    _model         = null
-    _getCanvas     = null
-    _overlayCanvas = null
-    _overlayCtx    = null
-    _onAlert       = null
-    _latestDetections = []
-    _inFlight = false
-    _firstDetectionLogged = false
-    console.info('[RoadMonitor] Stopped.')
+
+    if (overlayCtx && overlayCanvasRef) {
+      overlayCtx.clearRect(0, 0, overlayCanvasRef.width, overlayCanvasRef.height)
+    }
+
+    getCanvasRef = null
+    overlayCtx = null
+    overlayCanvasRef = null
+    onAlertRef = null
   },
 
   getDetections() {
-    return [..._latestDetections]
+    return [...lastDetections]
+  },
+
+  clearModel() {
+    model = null
+    modelPromise = null
+    console.warn('[RoadMonitor] Cached model cleared')
   },
 }
 

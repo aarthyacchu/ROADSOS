@@ -1,0 +1,395 @@
+/* ALITA HUD — standalone CSS. No Tailwind required. */
+
+:root {
+  --alita-bg: oklch(0.12 0.04 300);
+  --alita-fg: oklch(0.96 0.03 310);
+  --alita-muted-fg: oklch(0.65 0.1 310);
+  --alita-secondary: oklch(0.22 0.06 300);
+
+  --jarvis-red: oklch(0.7 0.22 310);          /* purple */
+  --jarvis-red-glow: oklch(0.78 0.22 330);    /* magenta glow */
+  --jarvis-red-dim: oklch(0.5 0.2 300);
+  --jarvis-green: oklch(0.78 0.18 330);
+
+  --alita-primary: var(--jarvis-red);
+}
+
+/* ------- Root layout ------- */
+.alita-root {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 100vh;
+  overflow: hidden;
+  background: var(--alita-bg);
+  color: var(--alita-fg);
+  font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+
+.alita-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 50% 50%, oklch(0.15 0.08 25 / 0.55), transparent 60%),
+    radial-gradient(circle at 50% 50%, transparent 55%, oklch(0 0 0) 95%);
+}
+
+.alita-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.08;
+  background-image:
+    linear-gradient(var(--jarvis-red) 1px, transparent 1px),
+    linear-gradient(90deg, var(--jarvis-red) 1px, transparent 1px);
+  background-size: 48px 48px;
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, black 30%, transparent 75%);
+          mask-image: radial-gradient(circle at 50% 50%, black 30%, transparent 75%);
+}
+
+/* ------- Corner brackets ------- */
+.alita-corner {
+  position: absolute;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-color: color-mix(in oklab, var(--alita-primary) 60%, transparent);
+}
+.alita-corner-tl { top: 1rem; left: 1rem; border-top: 2px solid; border-left: 2px solid; }
+.alita-corner-tr { top: 1rem; right: 1rem; border-top: 2px solid; border-right: 2px solid; }
+.alita-corner-bl { bottom: 1rem; left: 1rem; border-bottom: 2px solid; border-left: 2px solid; }
+.alita-corner-br { bottom: 1rem; right: 1rem; border-bottom: 2px solid; border-right: 2px solid; }
+
+/* ------- Top + bottom bars ------- */
+.alita-topbar, .alita-bottombar {
+  position: absolute;
+  left: 0; right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1.25rem 2rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  letter-spacing: 0.3em;
+}
+.alita-topbar { top: 0; color: color-mix(in oklab, var(--alita-primary) 80%, transparent); }
+.alita-bottombar { bottom: 0; }
+
+.alita-topbar-left, .alita-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.alita-topbar-right { gap: 1.5rem; }
+
+.alita-muted { color: var(--alita-muted-fg); }
+.alita-diag { color: color-mix(in oklab, var(--alita-muted-fg) 70%, transparent); display: none; }
+@media (min-width: 640px) { .alita-diag { display: block; } }
+
+.alita-dot-pulse {
+  display: inline-block;
+  width: 6px; height: 6px;
+  border-radius: 9999px;
+  background: var(--alita-primary);
+  box-shadow: 0 0 8px var(--jarvis-red);
+  animation: alita-pulse 2s ease-in-out infinite;
+}
+.alita-dot-static {
+  display: inline-block;
+  width: 8px; height: 8px;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--alita-muted-fg) 70%, transparent);
+  margin-right: 0.5rem;
+}
+
+/* ------- Side data chips ------- */
+.alita-side {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  display: none;
+  flex-direction: column;
+  gap: 1rem;
+  font-family: ui-monospace, monospace;
+  font-size: 10px;
+  letter-spacing: 0.25em;
+}
+@media (min-width: 768px) { .alita-side { display: flex; } }
+.alita-side-left { left: 2rem; }
+.alita-side-right { right: 2rem; }
+
+.alita-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding-left: 0.75rem;
+  border-left: 2px solid color-mix(in oklab, var(--alita-primary) 60%, transparent);
+}
+.alita-chip-right {
+  align-items: flex-end;
+  padding-left: 0;
+  padding-right: 0.75rem;
+  border-left: 0;
+  border-right: 2px solid color-mix(in oklab, var(--alita-primary) 60%, transparent);
+}
+.alita-chip-label { color: color-mix(in oklab, var(--alita-muted-fg) 80%, transparent); }
+.alita-chip-value { color: var(--alita-primary); }
+
+/* ------- Reactor ------- */
+.alita-reactor {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: min(92vw, 720px);
+  aspect-ratio: 1 / 1;
+}
+
+.alita-ring { position: absolute; }
+.alita-svg-fill { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+.alita-ticks { position: absolute; inset: 0; }
+.alita-tick-slot {
+  position: absolute;
+  left: 50%; top: 0;
+  width: 1px;
+  height: 100%;
+  transform-origin: center;
+}
+.alita-tick-major {
+  margin: 0 auto;
+  height: 12px;
+  width: 2px;
+  background: var(--alita-primary);
+}
+.alita-tick-minor {
+  margin: 0 auto;
+  height: 6px;
+  width: 1px;
+  background: color-mix(in oklab, var(--alita-primary) 40%, transparent);
+}
+.alita-notch-short {
+  margin: 0 auto;
+  height: 8px;
+  width: 2px;
+  background: var(--alita-primary);
+}
+.alita-notch-long {
+  margin: 0 auto;
+  height: 20px;
+  width: 2px;
+  background: var(--alita-primary);
+}
+
+.alita-ring-dashed {
+  position: absolute; inset: 0;
+  border-radius: 9999px;
+  border: 1px dashed color-mix(in oklab, var(--alita-primary) 40%, transparent);
+}
+.alita-ring-solid {
+  position: absolute; inset: 0;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklab, var(--alita-primary) 30%, transparent);
+}
+.alita-ring-solid-strong {
+  position: absolute; inset: 0;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklab, var(--alita-primary) 50%, transparent);
+}
+
+/* Scan sweep */
+.alita-scan {
+  position: absolute; inset: 0;
+  border-radius: 9999px;
+  animation: alita-scan 4s linear infinite;
+}
+.alita-scan-cone {
+  position: absolute; inset: 0;
+  border-radius: 9999px;
+  background: conic-gradient(from 0deg, transparent 0deg, var(--jarvis-red) 60deg, transparent 90deg);
+  -webkit-mask-image: radial-gradient(circle, transparent 58%, black 60%, black 100%);
+          mask-image: radial-gradient(circle, transparent 58%, black 60%, black 100%);
+}
+
+/* Pulse rings */
+.alita-pulse-ring {
+  position: absolute;
+  width: 8rem; height: 8rem;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklab, var(--alita-primary) 60%, transparent);
+  animation: alita-pulse-ring 2.4s ease-out infinite;
+}
+.alita-pulse-ring-2 {
+  border-color: color-mix(in oklab, var(--alita-primary) 40%, transparent);
+  animation-delay: 0.8s;
+}
+.alita-pulse-ring-3 {
+  border-color: color-mix(in oklab, var(--alita-primary) 30%, transparent);
+  animation-delay: 1.6s;
+}
+
+/* Core mic button */
+.alita-core {
+  position: absolute;
+  left: 50%; top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 10;
+  width: 6rem; height: 6rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklab, var(--alita-primary) 70%, transparent);
+  background: linear-gradient(to bottom, oklch(0.25 0.15 25), oklch(0.12 0.08 25));
+  cursor: pointer;
+  transition: transform 0.15s ease;
+  animation: alita-pulse-core 1.8s ease-in-out infinite;
+}
+.alita-core:hover { transform: translate(-50%, -50%) scale(1.05); }
+.alita-core:active { transform: translate(-50%, -50%) scale(0.95); }
+.alita-core-outer {
+  position: absolute;
+  inset: -6px;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklab, var(--alita-primary) 40%, transparent);
+}
+.alita-mic-icon {
+  width: 2.25rem;
+  height: 2.25rem;
+  color: var(--alita-bg);
+  filter: drop-shadow(0 0 8px var(--jarvis-red-glow));
+}
+
+/* Labels above + below */
+.alita-labels-above {
+  pointer-events: none;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  transform: translate(-50%, calc(-50% - 110px));
+  font-family: ui-monospace, monospace;
+}
+.alita-label-small {
+  font-size: 11px;
+  letter-spacing: 0.5em;
+  color: var(--alita-primary);
+  text-align: center;
+}
+.alita-title {
+  margin: 0;
+  font-family: ui-monospace, monospace;
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: 0.35em;
+  text-indent: 0.35em;
+  color: var(--alita-fg);
+  text-shadow: 0 0 18px var(--jarvis-red), 0 0 40px var(--jarvis-red-dim);
+}
+@media (min-width: 640px) { .alita-title { font-size: 1.875rem; } }
+
+.alita-labels-below {
+  pointer-events: none;
+  position: absolute;
+  left: 50%; top: 50%;
+  z-index: 10;
+  transform: translate(-50%, calc(-50% + 90px));
+  text-align: center;
+  font-family: ui-monospace, monospace;
+  font-size: 0.875rem;
+  color: var(--alita-muted-fg);
+}
+.alita-accent { color: var(--alita-primary); }
+.alita-foreground-dim { color: color-mix(in oklab, var(--alita-fg) 70%, transparent); }
+.alita-kbd-line {
+  margin-top: 0.5rem;
+  font-size: 0.75rem;
+  color: color-mix(in oklab, var(--alita-muted-fg) 70%, transparent);
+}
+.alita-kbd {
+  pointer-events: auto;
+  display: inline-block;
+  padding: 0.125rem 0.5rem;
+  border-radius: 4px;
+  border: 1px solid color-mix(in oklab, var(--alita-primary) 40%, transparent);
+  background: var(--alita-secondary);
+  font-family: ui-monospace, monospace;
+  font-size: 10px;
+  color: var(--alita-fg);
+}
+
+/* Bottom listening pill */
+.alita-listening {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0.75rem;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklab, var(--jarvis-green) 50%, transparent);
+  background: color-mix(in oklab, oklch(0.15 0.05 145) 40%, transparent);
+}
+.alita-dot-listening {
+  width: 6px; height: 6px;
+  border-radius: 9999px;
+  background: var(--jarvis-green);
+  animation: alita-pulse 2s ease-in-out infinite;
+}
+.alita-listening-text { color: var(--jarvis-green); }
+.alita-bars { display: flex; align-items: flex-end; gap: 2px; }
+.alita-bar {
+  width: 2px;
+  background: var(--jarvis-green);
+  animation: alita-pulse 1s ease-in-out infinite;
+}
+
+/* ------- Animations ------- */
+.alita-spin-slow    { animation: alita-spin 24s linear infinite; }
+.alita-spin-slower  { animation: alita-spin 60s linear infinite; }
+.alita-spin-reverse { animation: alita-spin-reverse 40s linear infinite; }
+.alita-flicker      { animation: alita-flicker 3s linear infinite; }
+
+@keyframes alita-spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+@keyframes alita-spin-reverse {
+  from { transform: rotate(360deg); }
+  to   { transform: rotate(0deg); }
+}
+@keyframes alita-pulse {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.5; }
+}
+@keyframes alita-pulse-ring {
+  0%   { transform: scale(0.85); opacity: 0.8; }
+  100% { transform: scale(1.6);  opacity: 0; }
+}
+@keyframes alita-pulse-core {
+  0%, 100% {
+    box-shadow: 0 0 40px var(--jarvis-red), 0 0 80px var(--jarvis-red-dim), inset 0 0 30px oklch(0.2 0.1 25);
+  }
+  50% {
+    box-shadow: 0 0 70px var(--jarvis-red-glow), 0 0 140px var(--jarvis-red), inset 0 0 40px oklch(0.3 0.15 25);
+  }
+}
+@keyframes alita-scan {
+  0%   { transform: rotate(0deg);   opacity: 0; }
+  10%  { opacity: 1; }
+  90%  { opacity: 1; }
+  100% { transform: rotate(360deg); opacity: 0; }
+}
+@keyframes alita-flicker {
+  0%, 100% { opacity: 1; }
+  47% { opacity: 1; }
+  48% { opacity: 0.4; }
+  49% { opacity: 1; }
+  72% { opacity: 1; }
+  73% { opacity: 0.7; }
+  74% { opacity: 1; }
+}

@@ -2,7 +2,6 @@ import React, { useState } from 'react'
 import { useApp } from '../AppContext'
 import SettingsPanel, { GearButton } from './SettingsPanel'
 
-// ─── Icons ────────────────────────────────────────────────────────────────────
 function MuteIcon({ muted }) {
   return muted ? (
     <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round">
@@ -47,14 +46,6 @@ function PowerIcon() {
   )
 }
 
-// ─── TopBar ───────────────────────────────────────────────────────────────────
-/**
- * TopBar — slim drive-mode header.
- *
- * Props (camera settings passthrough from DriveMode → useDualCamera):
- *   backStreamUrl, setBackStreamUrl, appType, setAppType,
- *   connectionStatus, testConnection
- */
 export default function TopBar({
   backStreamUrl,
   setBackStreamUrl,
@@ -64,6 +55,9 @@ export default function TopBar({
   testConnection,
   backError,
   retryIvcam,
+  roomId,
+  setRoomId,
+  pairingLink,
 }) {
   const { isMuted, toggleMute, deactivate, monitorMode, setUIMode } = useApp()
   const isMonitoring = monitorMode === 'monitoring'
@@ -71,32 +65,13 @@ export default function TopBar({
 
   return (
     <>
-      <div
-        className="slide-down flex items-center justify-between px-4 h-12 flex-shrink-0 z-50"
-        style={{
-          background: 'rgba(10,10,10,0.92)',
-          backdropFilter: 'blur(16px)',
-          borderBottom: '1px solid rgba(255,255,255,0.07)',
-        }}
-      >
-        {/* Left — branding */}
+      <div className="slide-down flex items-center justify-between px-4 h-12 flex-shrink-0 z-50" style={{ background: 'rgba(10,10,10,0.92)', backdropFilter: 'blur(16px)', borderBottom: '1px solid rgba(255,255,255,0.07)' }}>
         <div className="flex items-center gap-3">
-          <div
-            className="flex items-center justify-center w-7 h-7 rounded"
-            style={{ background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.3)' }}
-          >
+          <div className="flex items-center justify-center w-7 h-7 rounded" style={{ background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.3)' }}>
             <span style={{ color: '#ef4444', fontSize: 14, fontFamily: "'Orbitron', sans-serif", fontWeight: 900 }}>A</span>
           </div>
-          <span
-            style={{
-              fontFamily: "'Orbitron', sans-serif",
-              fontSize: 13,
-              letterSpacing: '0.12em',
-              color: 'rgba(255,255,255,0.9)',
-              fontWeight: 600,
-            }}
-          >
-            ALITA — DRIVE MODE
+          <span style={{ fontFamily: "'Orbitron', sans-serif", fontSize: 13, letterSpacing: '0.12em', color: 'rgba(255,255,255,0.9)', fontWeight: 600 }}>
+            ALITA - DRIVE MODE
           </span>
           <div className="flex items-center gap-1.5 ml-2">
             <span className="live-dot w-1.5 h-1.5 rounded-full" style={{ background: '#22c55e', boxShadow: '0 0 4px #22c55e' }} />
@@ -104,10 +79,7 @@ export default function TopBar({
           </div>
         </div>
 
-        {/* Right — controls */}
         <div className="flex items-center gap-2">
-
-          {/* Mode toggle */}
           <button
             id="topbar-mode-toggle"
             onClick={() => setUIMode(isMonitoring ? 'map' : 'monitoring')}
@@ -123,13 +95,8 @@ export default function TopBar({
             <span>{isMonitoring ? 'Map' : 'Monitor'}</span>
           </button>
 
-          {/* Gear — camera settings */}
-          <GearButton
-            onClick={() => setSettingsOpen(o => !o)}
-            active={settingsOpen}
-          />
+          <GearButton onClick={() => setSettingsOpen((o) => !o)} active={settingsOpen} />
 
-          {/* Mute */}
           <button
             id="topbar-mute-btn"
             onClick={toggleMute}
@@ -144,24 +111,18 @@ export default function TopBar({
             <MuteIcon muted={isMuted} />
           </button>
 
-          {/* Exit drive mode */}
           <button
             id="topbar-exit-btn"
             onClick={deactivate}
             title="Exit Drive Mode"
             className="flex items-center justify-center w-9 h-9 rounded transition-all duration-200 cursor-pointer border-0"
-            style={{
-              background: 'rgba(239,68,68,0.08)',
-              border: '1px solid rgba(239,68,68,0.2)',
-              color: 'rgba(239,68,68,0.7)',
-            }}
+            style={{ background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)', color: 'rgba(239,68,68,0.7)' }}
           >
             <PowerIcon />
           </button>
         </div>
       </div>
 
-      {/* Settings panel (portal-like, rendered after the bar) */}
       <SettingsPanel
         isOpen={settingsOpen}
         onClose={() => setSettingsOpen(false)}
@@ -173,6 +134,9 @@ export default function TopBar({
         testConnection={testConnection}
         backError={backError}
         retryIvcam={retryIvcam}
+        roomId={roomId}
+        setRoomId={setRoomId}
+        pairingLink={pairingLink}
       />
     </>
   )
